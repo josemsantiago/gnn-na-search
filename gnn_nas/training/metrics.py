@@ -9,7 +9,23 @@ import numpy as np
 import torch
 from typing import Dict, Tuple, Union
 from scipy.stats import spearmanr, kendalltau, pearsonr
-from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+
+
+def _mean_squared_error(y_true, y_pred):
+    """Manual implementation of MSE"""
+    return np.mean((y_true - y_pred) ** 2)
+
+
+def _mean_absolute_error(y_true, y_pred):
+    """Manual implementation of MAE"""
+    return np.mean(np.abs(y_true - y_pred))
+
+
+def _r2_score(y_true, y_pred):
+    """Manual implementation of R²"""
+    ss_res = np.sum((y_true - y_pred) ** 2)
+    ss_tot = np.sum((y_true - np.mean(y_true)) ** 2)
+    return 1 - (ss_res / ss_tot) if ss_tot != 0 else 0.0
 
 
 def compute_metrics(
@@ -41,10 +57,10 @@ def compute_metrics(
     metrics = {}
 
     # Regression metrics
-    metrics[f'{prefix}mse'] = mean_squared_error(targets, predictions)
+    metrics[f'{prefix}mse'] = _mean_squared_error(targets, predictions)
     metrics[f'{prefix}rmse'] = np.sqrt(metrics[f'{prefix}mse'])
-    metrics[f'{prefix}mae'] = mean_absolute_error(targets, predictions)
-    metrics[f'{prefix}r2'] = r2_score(targets, predictions)
+    metrics[f'{prefix}mae'] = _mean_absolute_error(targets, predictions)
+    metrics[f'{prefix}r2'] = _r2_score(targets, predictions)
 
     # Ranking correlation metrics (most important for NAS)
     pearson_corr, pearson_p = pearsonr(predictions, targets)

@@ -76,9 +76,9 @@ class ArchitectureGraph:
         if target is not None:
             data.y = torch.tensor([target], dtype=torch.float32)
 
-        # Add metadata
-        data.operations = self.operations
-        data.adjacency_matrix = torch.from_numpy(self.adjacency_matrix).float()
+        # Note: We don't add adjacency_matrix and operations as attributes
+        # because they have variable sizes and can't be batched by PyG.
+        # If needed, these can be accessed from the original ArchitectureGraph object.
 
         return data
 

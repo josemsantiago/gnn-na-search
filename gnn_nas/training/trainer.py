@@ -14,10 +14,17 @@ from collections import defaultdict
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from torch.utils.tensorboard import SummaryWriter
 from torch_geometric.loader import DataLoader
 import numpy as np
 from tqdm import tqdm
+
+# Make tensorboard optional
+try:
+    from torch.utils.tensorboard import SummaryWriter
+    TENSORBOARD_AVAILABLE = True
+except ImportError:
+    TENSORBOARD_AVAILABLE = False
+    SummaryWriter = None
 
 from gnn_nas.training.metrics import compute_metrics
 
@@ -122,7 +129,12 @@ class Trainer:
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         self.log_dir.mkdir(parents=True, exist_ok=True)
 
-        self.writer = SummaryWriter(log_dir=str(self.log_dir))
+        # Initialize TensorBoard writer if available
+        if TENSORBOARD_AVAILABLE:
+            self.writer = SummaryWriter(log_dir=str(self.log_dir))
+        else:
+            self.writer = None
+            logger.warning("TensorBoard not available. Logging disabled.")
         self.experiment_name = experiment_name
 
         # Training settings
@@ -246,11 +258,12 @@ class Trainer:
             if batch_idx % self.log_interval == 0:
                 pbar.set_postfix({'loss': loss.item()})
 
-                self.writer.add_scalar(
-                    'train/batch_loss',
-                    loss.item(),
-                    self.global_step
-                )
+                if self.writer is not None:
+                    self.writer.add_scalar(
+                        'train/batch_loss',
+                        loss.item(),
+                        self.global_step
+                    )
 
             self.global_step += 1
 
@@ -315,7 +328,8 @@ class Trainer:
             # Log training metrics
             for key, value in train_metrics.items():
                 self.train_history[key].append(value)
-                self.writer.add_scalar(key, value, epoch)
+                if self.writer is not None:
+                    self.writer.add_scalar(key, value, epoch)
 
             logger.info(
                 f"Epoch {epoch}: "
@@ -330,7 +344,8 @@ class Trainer:
                 # Log validation metrics
                 for key, value in val_metrics.items():
                     self.val_history[key].append(value)
-                    self.writer.add_scalar(key, value, epoch)
+                    if self.writer is not None:
+                        self.writer.add_scalar(key, value, epoch)
 
                 logger.info(
                     f"Epoch {epoch}: "
@@ -347,7 +362,8 @@ class Trainer:
 
                 # Log learning rate
                 current_lr = self.optimizer.param_groups[0]['lr']
-                self.writer.add_scalar('lr', current_lr, epoch)
+                if self.writer is not None:
+                    self.writer.add_scalar('lr', current_lr, epoch)
 
                 # Early stopping check
                 if self.early_stopping_patience is not None:
@@ -377,7 +393,8 @@ class Trainer:
 
             # Log test metrics
             for key, value in test_metrics.items():
-                self.writer.add_scalar(key, value, self.current_epoch)
+                if self.writer is not None:
+                    self.writer.add_scalar(key, value, self.current_epoch)
 
             if self.use_wandb:
                 self.wandb.log(test_metrics)

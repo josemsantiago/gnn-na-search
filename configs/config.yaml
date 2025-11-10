@@ -1,0 +1,25 @@
+# Main configuration file for GNN-NAS
+defaults:
+  - model: gin
+  - data: nasbench101
+  - training: default
+  - search: evolutionary
+  - _self_
+
+# Experiment settings
+experiment:
+  name: gnn_nas_experiment
+  seed: 42
+  device: auto  # auto, cuda, cpu
+  use_wandb: false
+  wandb_project: gnn-nas
+
+# Paths
+paths:
+  data_dir: data
+  raw_data: data/raw
+  processed_data: data/processed
+  cache_dir: data/cache
+  checkpoint_dir: experiments/checkpoints
+  log_dir: experiments/logs
+  results_dir: experiments/results

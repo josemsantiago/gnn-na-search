@@ -1,0 +1,22 @@
+# Graph Attention Network (GAT)
+name: GAT
+architecture:
+  num_layers: 4
+  hidden_dim: 128
+  output_dim: 1
+  dropout: 0.1
+  aggregation: mean
+
+# GAT-specific parameters
+gat:
+  num_heads: 4  # Number of attention heads
+  concat_heads: true  # Concatenate or average heads
+  attention_dropout: 0.1
+
+pooling:
+  type: global_mean_pool
+
+output_head:
+  hidden_dims: [256, 128, 64]
+  activation: relu
+  use_batch_norm: true

@@ -25,8 +25,8 @@ from gnn_nas.data.graph_converter import architecture_to_graph
 
 logger = logging.getLogger(__name__)
 
-# Use our direct tfrecord reader instead of nasbench package
-from gnn_nas.data.nasbench_reader import NASBench101Reader
+# Use official NAS-Bench-101 API through adapter
+from gnn_nas.data.nasbench_api_adapter import load_nasbench_adapter, verify_installation
 
 
 class NASBench101Dataset(Dataset):
@@ -114,7 +114,7 @@ class NASBench101Dataset(Dataset):
             return
 
         logger.info(f"Loading NAS-Bench-101 from {self.nasbench_path}")
-        nasbench = NASBench101Reader(self.nasbench_path)
+        nasbench = load_nasbench_adapter(self.nasbench_path)
 
         # Get all unique architectures
         all_hashes = nasbench.get_all_hashes()

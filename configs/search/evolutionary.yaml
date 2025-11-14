@@ -1,0 +1,44 @@
+# Evolutionary architecture search configuration
+name: evolutionary
+
+# Population parameters
+population:
+  size: 100
+  num_generations: 50
+  num_parents: 20
+  num_offspring: 80
+
+# Evolution operators
+mutation:
+  rate: 0.3
+  operations:
+    - change_operation
+    - add_edge
+    - remove_edge
+
+crossover:
+  rate: 0.7
+  type: uniform  # uniform, single_point
+
+# Selection
+selection:
+  method: tournament  # tournament, roulette, rank
+  tournament_size: 5
+
+# Architecture constraints (NAS-Bench-101 specific)
+constraints:
+  max_nodes: 7
+  max_edges: 9
+  min_nodes: 2
+  valid_only: true  # Only generate valid architectures
+
+# Search objectives
+objectives:
+  primary: predicted_accuracy
+  secondary: num_parameters  # For multi-objective optimization
+
+# Early stopping for search
+early_stopping:
+  enabled: true
+  patience: 10  # Generations without improvement
+  min_improvement: 0.001

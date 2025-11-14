@@ -1,0 +1,46 @@
+# Training configuration
+optimizer:
+  name: adam
+  lr: 0.001
+  weight_decay: 1e-5
+  betas: [0.9, 0.999]
+
+# Learning rate scheduler
+scheduler:
+  name: reduce_on_plateau  # reduce_on_plateau, cosine, step
+  mode: min
+  factor: 0.5
+  patience: 10
+  min_lr: 1e-6
+
+# Training parameters
+epochs: 200
+batch_size: 64
+num_workers: 4
+early_stopping:
+  enabled: true
+  patience: 20
+  min_delta: 0.0001
+
+# Loss function
+loss:
+  name: mse  # mse, mae, huber
+  huber_delta: 0.1  # Only for huber loss
+
+# Regularization
+regularization:
+  gradient_clip: 1.0
+
+# Logging
+logging:
+  log_interval: 10  # Log every N batches
+  eval_interval: 1  # Evaluate every N epochs
+  save_interval: 5  # Save checkpoint every N epochs
+
+# Metrics
+metrics:
+  - mse
+  - mae
+  - pearson
+  - spearman
+  - kendall_tau

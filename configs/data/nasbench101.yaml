@@ -1,0 +1,42 @@
+# NAS-Bench-101 dataset configuration
+name: nasbench101
+dataset_path: data/raw/nasbench_only108.tfrecord
+
+# Data split
+split:
+  train_ratio: 0.8
+  val_ratio: 0.1
+  test_ratio: 0.1
+  stratified: true  # Stratify by performance bins
+
+# Graph construction
+graph:
+  node_features:
+    - operation_type  # One-hot encoding of operation
+    - position  # Node position in architecture
+  edge_features:
+    - edge_type  # Data flow type
+
+  # Node operation encoding
+  operations:
+    - input
+    - conv1x1-bn-relu
+    - conv3x3-bn-relu
+    - maxpool3x3
+    - output
+
+# Target
+target:
+  metric: validation_accuracy  # validation_accuracy, test_accuracy, training_time
+  normalize: true  # Normalize to [0, 1]
+
+# Data augmentation
+augmentation:
+  enabled: false
+  random_node_dropout: 0.0
+  random_edge_dropout: 0.0
+
+# Caching
+cache:
+  enabled: true
+  cache_processed: true

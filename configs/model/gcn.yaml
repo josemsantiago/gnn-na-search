@@ -1,0 +1,22 @@
+# Graph Convolutional Network (GCN)
+name: GCN
+architecture:
+  num_layers: 4
+  hidden_dim: 128
+  output_dim: 1
+  dropout: 0.1
+  aggregation: mean
+
+# GCN-specific parameters
+gcn:
+  improved: true  # Use improved GCN
+  add_self_loops: true
+  normalize: true
+
+pooling:
+  type: global_mean_pool
+
+output_head:
+  hidden_dims: [256, 128, 64]
+  activation: relu
+  use_batch_norm: true

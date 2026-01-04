@@ -13,9 +13,9 @@ with open("requirements.txt", "r", encoding="utf-8") as fh:
 
 setup(
     name="gnn-nas",
-    version="0.1.0",
-    author="Principal ML Engineer",
-    description="Neural Architecture Search using Graph Neural Networks for performance prediction",
+    version="0.2.0",
+    author="Jose Santiago Echevarria",
+    description="Neural Architecture Search using Graph Neural Networks with Topological and Spectral Features",
     long_description=long_description,
     long_description_content_type="text/markdown",
     url="https://github.com/josemsantiago/gnn-na-search",

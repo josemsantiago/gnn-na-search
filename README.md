@@ -321,10 +321,10 @@ The graph converter creates rich node features:
 If you use this code in your research, please cite:
 
 ```bibtex
-@software{gnn_nas_2024,
-  author = {Principal ML Engineer},
-  title = {Neural Architecture Search Using Graph Neural Networks},
-  year = {2024},
+@software{gnn_nas_2026,
+  author = {Jose Santiago Echevarria},
+  title = {Neural Architecture Search Using Graph Neural Networks: A Unified Topological-Spectral Framework},
+  year = {2026},
   url = {https://github.com/josemsantiago/gnn-na-search}
 }
 ```
@@ -359,6 +359,6 @@ This project is licensed under the MIT License.
 
 ---
 
-**Made with dedication by a Principal ML Engineer**
+**Author: Jose Santiago Echevarria**
 
-**Combining GNNs + AutoML for 10,000x faster architecture search**
+**Combining GNNs + AutoML + Topological Data Analysis + Spectral Graph Theory for 10,000x faster architecture search**

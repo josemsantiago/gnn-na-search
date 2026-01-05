@@ -1,10 +1,36 @@
 # Test Suite for GNN-NAS
 
+**Author**: Jose Santiago Echevarria
+
 This directory contains comprehensive tests validating the mathematical correctness and algorithmic soundness of the GNN-NAS system.
 
 ## Test Structure
 
 ### Unit Tests
+
+#### `test_advanced_features.py` (NEW)
+Tests advanced feature extraction based on UART framework:
+- **TopologicalFeatureExtractor**: Betti numbers, persistence homology, Euler characteristic
+- **SpectralFeatureExtractor**: Laplacian eigenvalues, Fiedler value, heat kernels
+- **InformationTheoreticFeatureExtractor**: Graph entropy, structural entropy, redundancy
+- **NTKFeatureExtractor**: Condition number, trainability score, effective depth
+- **UnifiedFeatureExtractor**: Combined feature extraction (36 dimensions)
+
+#### `test_multiscale_gin.py` (NEW)
+Tests multi-scale GNN architectures:
+- **GlobalAttentionPooling**: Per-graph attention normalization
+- **MultiScalePooling**: Combined mean/sum/max/attention pooling
+- **MultiScaleGIN**: JK modes (cat/max/lstm), uncertainty estimation
+- **SpectralRegularizedGIN**: Spectral regularization to prevent over-smoothing
+- **VIBRegularizedGIN**: Variational Information Bottleneck regularization
+
+#### `test_losses.py` (NEW)
+Tests novel loss functions:
+- **ListMLELoss**: Listwise ranking optimization
+- **PairwiseRankingLoss**: Margin-based ranking with gradient preservation
+- **ApproxNDCGLoss**: Differentiable NDCG approximation
+- **UnifiedNASLoss**: Multi-objective combining MSE, ranking, and NDCG
+- **CurriculumLoss**: Progressive curriculum learning schedule
 
 #### `test_graph_converter.py`
 Tests graph conversion and feature engineering:

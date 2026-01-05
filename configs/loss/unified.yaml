@@ -1,0 +1,21 @@
+# Unified NAS Loss Configuration
+# Multi-objective loss combining regression and ranking objectives
+# Author: Jose Santiago Echevarria
+
+name: unified
+
+# Component weights (should sum to 1.0)
+weights:
+  mse: 0.4        # Mean Squared Error for regression
+  listmle: 0.4    # ListMLE for ranking optimization
+  pairwise: 0.1   # Pairwise ranking with margin
+  ndcg: 0.1       # Differentiable NDCG approximation
+
+# Pairwise ranking parameters
+pairwise:
+  margin: 0.1     # Minimum margin between ranked pairs
+
+# NDCG parameters
+ndcg:
+  k: null         # Cutoff for NDCG@k (null = full list)
+  temperature: 1.0  # Temperature for soft ranking (lower = sharper)

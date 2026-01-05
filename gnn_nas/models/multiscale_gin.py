@@ -15,6 +15,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch_geometric.nn import GINConv, global_mean_pool, global_add_pool, global_max_pool
 from torch_geometric.nn import JumpingKnowledge
+from torch_geometric.utils import softmax as scatter_softmax
 from torch_geometric.data import Data, Batch
 from typing import Optional, Tuple, List
 
@@ -24,6 +25,7 @@ class GlobalAttentionPooling(nn.Module):
     Learnable attention-based graph pooling.
 
     Computes attention weights for each node and performs weighted aggregation.
+    Uses scatter_softmax for proper per-graph normalization in batched data.
     """
 
     def __init__(self, hidden_dim: int):
@@ -46,11 +48,14 @@ class GlobalAttentionPooling(nn.Module):
             Graph-level representations [num_graphs, hidden_dim]
         """
         # Compute attention scores
-        attn_scores = self.attention(x)
-        attn_scores = F.softmax(attn_scores, dim=0)
+        attn_scores = self.attention(x).squeeze(-1)
+
+        # Use scatter_softmax for proper per-graph normalization
+        # This ensures attention weights sum to 1 within each graph, not globally
+        attn_weights = scatter_softmax(attn_scores, batch)
 
         # Weighted sum
-        weighted = x * attn_scores
+        weighted = x * attn_weights.unsqueeze(-1)
 
         # Sum per graph
         return global_add_pool(weighted, batch)
@@ -411,7 +416,9 @@ class VIBRegularizedGIN(MultiScaleGIN):
         super().__init__(*args, **kwargs)
         self.vib_weight = vib_weight
 
-        hidden_dim = kwargs.get('hidden_dim', 128)
+        # Use self.hidden_dim set by parent class, not kwargs
+        # This ensures correct dimensions regardless of how hidden_dim is passed
+        hidden_dim = self.hidden_dim
 
         # Additional layers for VIB (mean and log-variance)
         self.vib_mean = nn.Linear(hidden_dim, hidden_dim)

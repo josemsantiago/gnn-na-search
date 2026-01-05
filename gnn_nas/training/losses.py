@@ -38,7 +38,7 @@ class ListMLELoss(nn.Module):
 
     def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """
-        Compute ListMLE loss.
+        Compute ListMLE loss using vectorized operations.
 
         Args:
             predictions: Predicted scores [batch_size] or [batch_size, 1]
@@ -51,34 +51,23 @@ class ListMLELoss(nn.Module):
         predictions = predictions.view(-1)
         targets = targets.view(-1)
 
+        n = len(predictions)
+        if n == 0:
+            return torch.tensor(0.0, device=predictions.device, requires_grad=True)
+
         # Sort by true values (descending)
         sorted_indices = torch.argsort(targets, descending=True)
         sorted_preds = predictions[sorted_indices]
 
-        # Compute log-likelihood
-        # For numerical stability, subtract max
-        max_pred = sorted_preds.max()
-        shifted_preds = sorted_preds - max_pred
+        # Vectorized cumulative log-sum-exp from bottom to top
+        # Flip predictions, compute cumulative logsumexp, flip back
+        flipped_preds = torch.flip(sorted_preds, [0])
+        cumsum_exp = torch.logcumsumexp(flipped_preds, dim=0)
+        log_cumsumexp = torch.flip(cumsum_exp, [0])
 
-        # Cumulative log-sum-exp from bottom to top
-        # log(sum_{j>=i} exp(s_j))
-        n = len(sorted_preds)
-        log_cumsumexp = torch.zeros_like(sorted_preds)
-
-        for i in range(n - 1, -1, -1):
-            if i == n - 1:
-                log_cumsumexp[i] = shifted_preds[i]
-            else:
-                # log-sum-exp combination
-                max_val = max(log_cumsumexp[i + 1], shifted_preds[i])
-                log_cumsumexp[i] = max_val + torch.log(
-                    torch.exp(log_cumsumexp[i + 1] - max_val) +
-                    torch.exp(shifted_preds[i] - max_val) +
-                    self.eps
-                )
-
-        # Negative log-likelihood
-        loss = (log_cumsumexp - shifted_preds).mean()
+        # Negative log-likelihood: sum of (log_cumsumexp - sorted_preds)
+        # Each term represents log P(item i is ranked at position i given items i..n)
+        loss = (log_cumsumexp - sorted_preds).mean()
 
         return loss
 
@@ -120,30 +109,32 @@ class PairwiseRankingLoss(nn.Module):
         n = len(predictions)
 
         if n < 2:
-            return torch.tensor(0.0, device=predictions.device, requires_grad=True)
+            # Return zero loss but maintain gradient connection to inputs
+            return predictions.sum() * 0.0
 
-        # Create pairs where target_i > target_j
-        # We want pred_i > pred_j + margin
-        losses = []
+        # Vectorized pairwise comparison using broadcasting
+        # pred_diff[i,j] = predictions[i] - predictions[j]
+        pred_diff = predictions.unsqueeze(1) - predictions.unsqueeze(0)
 
-        for i in range(n):
-            for j in range(n):
-                if targets[i] > targets[j]:
-                    # Margin ranking loss
-                    loss = F.relu(self.margin - (predictions[i] - predictions[j]))
-                    losses.append(loss)
+        # target_mask[i,j] = 1 if targets[i] > targets[j], else 0
+        target_mask = (targets.unsqueeze(1) > targets.unsqueeze(0)).float()
 
-        if not losses:
-            return torch.tensor(0.0, device=predictions.device, requires_grad=True)
+        # Margin ranking loss: max(0, margin - (pred_i - pred_j)) for pairs where target_i > target_j
+        pair_losses = F.relu(self.margin - pred_diff) * target_mask
 
-        losses = torch.stack(losses)
+        # Count valid pairs
+        num_pairs = target_mask.sum()
+
+        if num_pairs == 0:
+            # Return zero loss but maintain gradient connection
+            return predictions.sum() * 0.0
 
         if self.reduction == 'mean':
-            return losses.mean()
+            return pair_losses.sum() / num_pairs
         elif self.reduction == 'sum':
-            return losses.sum()
+            return pair_losses.sum()
         else:
-            return losses
+            return pair_losses[target_mask.bool()]
 
 
 class ApproxNDCGLoss(nn.Module):

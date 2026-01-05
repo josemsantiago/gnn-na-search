@@ -607,25 +607,39 @@ class NTKFeatureExtractor:
         """
         Compute effective depth of the architecture.
 
-        Based on longest path in the DAG.
+        Based on longest path in the DAG using proper topological sort.
+        Uses Kahn's algorithm for topological ordering followed by DP.
 
         Args:
             adjacency_matrix: Binary adjacency matrix
 
         Returns:
-            Effective depth
+            Effective depth (longest path length)
         """
         n = adjacency_matrix.shape[0]
+        if n == 0:
+            return 0.0
 
-        # Compute longest path using dynamic programming
+        # Compute in-degrees for Kahn's algorithm
+        in_degree = adjacency_matrix.sum(axis=0).astype(int)
+
+        # Initialize distances and queue with nodes having no incoming edges
         distances = np.zeros(n)
+        queue = [i for i in range(n) if in_degree[i] == 0]
 
-        for i in range(n):
-            for j in range(i + 1, n):
-                if adjacency_matrix[i, j] > 0:
-                    distances[j] = max(distances[j], distances[i] + 1)
+        # Process nodes in topological order
+        while queue:
+            node = queue.pop(0)
+            # Find all successors
+            for successor in range(n):
+                if adjacency_matrix[node, successor] > 0:
+                    # Update distance to successor
+                    distances[successor] = max(distances[successor], distances[node] + 1)
+                    in_degree[successor] -= 1
+                    if in_degree[successor] == 0:
+                        queue.append(successor)
 
-        return float(distances[-1]) if n > 0 else 0.0
+        return float(distances.max()) if n > 0 else 0.0
 
     def compute_gradient_flow_efficiency(self, adjacency_matrix: np.ndarray) -> float:
         """

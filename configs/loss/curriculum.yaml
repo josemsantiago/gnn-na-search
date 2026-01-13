@@ -1,0 +1,27 @@
+# Curriculum Learning Loss Configuration
+# Progressive shift from regression to ranking objectives
+# Author: Jose Santiago Echevarria
+
+name: curriculum
+
+# Base loss configuration (uses UnifiedNASLoss internally)
+base_loss: unified
+
+# Curriculum schedule
+schedule:
+  # Starting weights (epoch 0)
+  initial:
+    mse: 0.6
+    ranking: 0.2
+    pairwise: 0.1
+    ndcg: 0.1
+
+  # Final weights (last epoch)
+  final:
+    mse: 0.2
+    ranking: 0.5
+    pairwise: 0.1
+    ndcg: 0.2
+
+  # Schedule type: 'linear' or 'exponential'
+  type: linear

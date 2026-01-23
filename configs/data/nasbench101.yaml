@@ -28,7 +28,7 @@ graph:
 # Target
 target:
   metric: validation_accuracy  # validation_accuracy, test_accuracy, training_time
-  normalize: true  # Normalize to [0, 1]
+  normalize: true  # Z-score normalize targets (mean=0, std=1) - critical for training
 
 # Data augmentation
 augmentation:

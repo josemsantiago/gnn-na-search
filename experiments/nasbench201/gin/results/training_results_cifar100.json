@@ -1,0 +1,37 @@
+{
+  "timestamp": "2026-01-20T13:45:03.427959",
+  "framework_version": "0.3.0",
+  "benchmark": "NAS-Bench-201",
+  "dataset": "cifar100",
+  "model": {
+    "name": "gin",
+    "parameters": 246150,
+    "hidden_dim": 128,
+    "num_layers": 5,
+    "dropout": 0.1,
+    "pooling": "mean"
+  },
+  "training": {
+    "epochs": 100,
+    "batch_size": 64,
+    "learning_rate": 0.001,
+    "weight_decay": 0.0001,
+    "patience": 15,
+    "seed": 42,
+    "actual_epochs": 0
+  },
+  "data": {
+    "train_size": 12500,
+    "val_size": 1562,
+    "test_size": 1563
+  },
+  "metrics": {
+    "spearman": 0.9389290699705579,
+    "kendall_tau": 0.7986555222160275,
+    "pearson": 0.9776625633239746,
+    "mse": 0.048169780522584915,
+    "mae": 0.13649053871631622,
+    "r2": 0.9518076777458191
+  },
+  "best_val_spearman": 0
+}

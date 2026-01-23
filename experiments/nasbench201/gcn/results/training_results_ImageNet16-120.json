@@ -1,0 +1,37 @@
+{
+  "timestamp": "2026-01-21T07:11:24.949153",
+  "framework_version": "0.3.0",
+  "benchmark": "NAS-Bench-201",
+  "dataset": "ImageNet16-120",
+  "model": {
+    "name": "gcn",
+    "parameters": 161025,
+    "hidden_dim": 128,
+    "num_layers": 5,
+    "dropout": 0.1,
+    "pooling": "mean"
+  },
+  "training": {
+    "epochs": 100,
+    "batch_size": 64,
+    "learning_rate": 0.001,
+    "weight_decay": 0.0001,
+    "patience": 15,
+    "seed": 42,
+    "actual_epochs": 0
+  },
+  "data": {
+    "train_size": 12500,
+    "val_size": 1562,
+    "test_size": 1563
+  },
+  "metrics": {
+    "spearman": 0.9369501898562068,
+    "kendall_tau": 0.7900239835243548,
+    "pearson": 0.9475873708724976,
+    "mse": 0.10302607715129852,
+    "mae": 0.21366670727729797,
+    "r2": 0.8974478840827942
+  },
+  "best_val_spearman": 0
+}

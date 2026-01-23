@@ -42,7 +42,9 @@ class TestModelArchitectures:
     def test_gin_forward_shape(self, sample_graph):
         """Test GIN forward pass output shape."""
         model = GINPredictor(input_dim=10, hidden_dim=32, num_layers=3)
-        output = model(sample_graph)
+        model.eval()  # Use eval mode for single graphs (BatchNorm requires batch_size > 1 in train mode)
+        with torch.no_grad():
+            output = model(sample_graph)
 
         assert output.shape == (1, 1)  # Single graph, single output
         assert not torch.isnan(output).any()
@@ -59,7 +61,9 @@ class TestModelArchitectures:
     def test_gat_forward_shape(self, sample_graph):
         """Test GAT forward pass output shape."""
         model = GATPredictor(input_dim=10, hidden_dim=32, num_layers=3, num_heads=4)
-        output = model(sample_graph)
+        model.eval()  # Use eval mode for single graphs
+        with torch.no_grad():
+            output = model(sample_graph)
 
         assert output.shape == (1, 1)
         assert not torch.isnan(output).any()
@@ -67,22 +71,24 @@ class TestModelArchitectures:
     def test_gcn_forward_shape(self, sample_graph):
         """Test GCN forward pass output shape."""
         model = GCNPredictor(input_dim=10, hidden_dim=32, num_layers=3)
-        output = model(sample_graph)
+        model.eval()  # Use eval mode for single graphs
+        with torch.no_grad():
+            output = model(sample_graph)
 
         assert output.shape == (1, 1)
         assert not torch.isnan(output).any()
 
-    def test_gin_gradient_flow(self, sample_graph):
+    def test_gin_gradient_flow(self, sample_batch):
         """Test that gradients flow through GIN."""
         model = GINPredictor(input_dim=10, hidden_dim=32, num_layers=3)
-        sample_graph.y = torch.tensor([[0.5]], dtype=torch.float32)
+        sample_batch.y = torch.tensor([[0.5], [0.6], [0.7], [0.8]], dtype=torch.float32)
 
         optimizer = torch.optim.Adam(model.parameters())
         criterion = nn.MSELoss()
 
-        # Forward pass
-        output = model(sample_graph)
-        loss = criterion(output, sample_graph.y)
+        # Forward pass (use batch for BatchNorm)
+        output = model(sample_batch)
+        loss = criterion(output, sample_batch.y)
 
         # Backward pass
         optimizer.zero_grad()
@@ -133,7 +139,7 @@ class TestModelArchitectures:
         # With concat, effective hidden dim should be preserved
         assert model.effective_hidden == 32
 
-    def test_model_determinism(self, sample_graph):
+    def test_model_determinism(self, sample_batch):
         """Test that models are deterministic with same seed."""
         torch.manual_seed(42)
         model1 = GINPredictor(input_dim=10, hidden_dim=32, num_layers=3)
@@ -145,28 +151,32 @@ class TestModelArchitectures:
         for p1, p2 in zip(model1.parameters(), model2.parameters()):
             assert torch.allclose(p1, p2)
 
-        # Forward passes should be identical
-        torch.manual_seed(42)
-        out1 = model1(sample_graph)
+        # Forward passes should be identical (use batch for BatchNorm)
+        model1.eval()
+        model2.eval()
+        with torch.no_grad():
+            torch.manual_seed(42)
+            out1 = model1(sample_batch)
 
-        torch.manual_seed(42)
-        out2 = model2(sample_graph)
+            torch.manual_seed(42)
+            out2 = model2(sample_batch)
 
         assert torch.allclose(out1, out2)
 
-    def test_dropout_behavior(self, sample_graph):
+    def test_dropout_behavior(self, sample_batch):
         """Test dropout is applied during training but not eval."""
         model = GINPredictor(input_dim=10, hidden_dim=32, dropout=0.5)
 
-        # Training mode
+        # Training mode (use batch for BatchNorm)
         model.train()
         torch.manual_seed(42)
-        out_train = model(sample_graph)
+        out_train = model(sample_batch)
 
         # Eval mode
         model.eval()
         torch.manual_seed(42)
-        out_eval = model(sample_graph)
+        with torch.no_grad():
+            out_eval = model(sample_batch)
 
         # Outputs should be different due to dropout
         # (though with small model might be similar)
@@ -177,13 +187,15 @@ class TestModelArchitectures:
     def test_embedding_extraction(self, sample_graph):
         """Test that embeddings can be extracted."""
         model = GINPredictor(input_dim=10, hidden_dim=32, num_layers=3)
+        model.eval()  # Use eval mode for single graphs
 
-        embeddings = model.get_embeddings(sample_graph)
+        with torch.no_grad():
+            embeddings = model.get_embeddings(sample_graph)
 
         assert embeddings.shape == (1, 32)  # 1 graph, hidden_dim
         assert not torch.isnan(embeddings).any()
 
-    def test_all_pooling_methods(self, sample_graph):
+    def test_all_pooling_methods(self, sample_batch):
         """Test all pooling methods work."""
         pooling_methods = ['mean', 'sum', 'max', 'attention']
 
@@ -194,14 +206,17 @@ class TestModelArchitectures:
                 num_layers=3,
                 pooling=pooling
             )
-            output = model(sample_graph)
+            model.eval()  # Use eval mode to avoid BatchNorm issues
+            with torch.no_grad():
+                output = model(sample_batch)
 
-            assert output.shape == (1, 1)
+            assert output.shape == (4, 1)  # 4 graphs in batch
             assert not torch.isnan(output).any()
 
     def test_different_graph_sizes(self):
         """Test models handle different graph sizes."""
         model = GINPredictor(input_dim=10, hidden_dim=32, num_layers=3)
+        model.eval()  # Use eval mode for single graphs
 
         for num_nodes in [2, 5, 10, 20]:
             x = torch.randn(num_nodes, 10)
@@ -213,7 +228,8 @@ class TestModelArchitectures:
                 edge_index = torch.zeros((2, 0), dtype=torch.long)
 
             data = Data(x=x, edge_index=edge_index)
-            output = model(data)
+            with torch.no_grad():
+                output = model(data)
 
             assert output.shape == (1, 1)
             assert not torch.isnan(output).any()
@@ -287,9 +303,15 @@ class TestModelMathematics:
         """Test that residual connections improve gradient flow."""
         model = GINPredictor(input_dim=10, hidden_dim=32, num_layers=10)
 
-        x = torch.randn(5, 10)
-        edge_index = torch.tensor([[0, 1, 2, 3], [1, 2, 3, 4]], dtype=torch.long)
-        data = Data(x=x, edge_index=edge_index, y=torch.tensor([[0.5]]))
+        # Create a batch of graphs for BatchNorm
+        graphs = []
+        for i in range(4):
+            x = torch.randn(5, 10)
+            edge_index = torch.tensor([[0, 1, 2, 3], [1, 2, 3, 4]], dtype=torch.long)
+            graphs.append(Data(x=x, edge_index=edge_index))
+
+        batch = Batch.from_data_list(graphs)
+        batch.y = torch.tensor([[0.5], [0.6], [0.7], [0.8]])
 
         optimizer = torch.optim.Adam(model.parameters())
         criterion = nn.MSELoss()
@@ -297,15 +319,16 @@ class TestModelMathematics:
         # Train for a few steps
         for _ in range(5):
             optimizer.zero_grad()
-            output = model(data)
-            loss = criterion(output, data.y)
+            output = model(batch)
+            loss = criterion(output, batch.y)
             loss.backward()
             optimizer.step()
 
         # Loss should decrease (gradient flow working)
+        model.eval()
         with torch.no_grad():
-            final_output = model(data)
-            final_loss = criterion(final_output, data.y)
+            final_output = model(batch)
+            final_loss = criterion(final_output, batch.y)
 
         # Should produce valid outputs
         assert not torch.isnan(final_output).any()

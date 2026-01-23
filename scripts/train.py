@@ -34,12 +34,16 @@ def create_model(config: DictConfig, input_dim: int) -> torch.nn.Module:
     """Create model based on configuration."""
     model_name = config.model.name.upper()
 
+    # Common model configuration
     model_config = {
         'input_dim': input_dim,
         'hidden_dim': config.model.architecture.hidden_dim,
         'output_dim': config.model.architecture.output_dim,
         'num_layers': config.model.architecture.num_layers,
         'dropout': config.model.architecture.dropout,
+        'pooling': config.model.architecture.pooling,
+        'attention_dim': config.model.architecture.attention_dim,
+        'output_hidden_dims': list(config.model.output_head.hidden_dims),
     }
 
     # Model-specific parameters
@@ -152,8 +156,20 @@ def main(config: DictConfig):
         scheduler_factor=config.training.scheduler.factor,
         scheduler_patience=config.training.scheduler.patience,
         min_lr=config.training.scheduler.min_lr,
-        # Loss parameters
-        huber_delta=config.training.loss.huber_delta,
+        scheduler_t_max=config.training.scheduler.get('t_max', config.training.epochs),
+        # Loss parameters for different loss functions
+        huber_delta=config.training.loss.get('huber_delta', 0.1),
+        # Weighted MSE parameters (recommended for GNN predictors per ICCV 2025)
+        weighting=config.training.loss.get('weighting', 'exp_gt'),
+        weight_temperature=config.training.loss.get('weight_temperature', 0.5),
+        normalize_targets=config.training.loss.get('normalize_targets', True),
+        # Ranking loss parameters
+        margin=config.training.loss.get('margin', 0.1),
+        # Legacy unified loss parameters (not recommended)
+        mse_weight=config.training.loss.get('mse_weight', 0.4),
+        ranking_weight=config.training.loss.get('ranking_weight', 0.4),
+        pairwise_weight=config.training.loss.get('pairwise_weight', 0.1),
+        ndcg_weight=config.training.loss.get('ndcg_weight', 0.1),
     )
 
     # Train

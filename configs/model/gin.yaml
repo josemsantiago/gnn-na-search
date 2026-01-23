@@ -5,18 +5,14 @@ architecture:
   hidden_dim: 128
   output_dim: 1  # Predicting accuracy
   dropout: 0.1
-  aggregation: mean  # mean, sum, max
+  pooling: mean  # mean, sum, max, attention
+  attention_dim: 64  # Only used for attention pooling
 
 # GIN-specific parameters
 gin:
   eps: 0.0  # Initial epsilon for GIN
   train_eps: true  # Learn epsilon
   mlp_layers: 2  # Layers in MLP for each GIN layer
-
-# Graph pooling
-pooling:
-  type: global_add_pool  # global_mean_pool, global_max_pool, global_add_pool, attention
-  attention_dim: 64  # Only for attention pooling
 
 # Output head
 output_head:

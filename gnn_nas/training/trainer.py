@@ -27,6 +27,7 @@ except ImportError:
     SummaryWriter = None
 
 from gnn_nas.training.metrics import compute_metrics
+from gnn_nas.training.loss_registry import LossRegistry, LossOutput, create_loss
 
 
 logger = logging.getLogger(__name__)
@@ -142,11 +143,11 @@ class Trainer:
         self.log_interval = log_interval
         self.eval_interval = eval_interval
 
-        # Early stopping
+        # Early stopping (based on Spearman correlation - higher is better)
         self.early_stopping_patience = early_stopping_patience
         self.early_stopping_min_delta = early_stopping_min_delta
         self.early_stopping_counter = 0
-        self.best_val_metric = float('inf')
+        self.best_val_metric = float('-inf')  # Track best Spearman (higher is better)
 
         # Tracking
         self.current_epoch = 0
@@ -180,16 +181,56 @@ class Trainer:
             raise ValueError(f"Unknown optimizer: {optimizer}")
 
     def _create_loss_fn(self, loss_fn: str, **kwargs) -> Callable:
-        """Create loss function."""
-        if loss_fn.lower() == 'mse':
-            return nn.MSELoss()
-        elif loss_fn.lower() == 'mae' or loss_fn.lower() == 'l1':
-            return nn.L1Loss()
-        elif loss_fn.lower() == 'huber':
-            delta = kwargs.get('huber_delta', 0.1)
-            return nn.HuberLoss(delta=delta)
-        else:
-            raise ValueError(f"Unknown loss function: {loss_fn}")
+        """
+        Create loss function using the LossRegistry.
+
+        The loss registry provides a unified interface for all loss functions
+        with consistent APIs, configuration management, and recommendations.
+
+        Args:
+            loss_fn: Name of the loss function (e.g., 'mse', 'weighted_mse', 'listmle')
+            **kwargs: Loss-specific configuration parameters
+
+        Returns:
+            Instantiated loss function
+
+        Note:
+            Use `LossRegistry.list_losses()` to see available losses.
+            Use `LossRegistry.get_recommendations(task, model)` for guidance.
+        """
+        # Extract loss-specific kwargs (filter out non-loss parameters)
+        loss_kwargs = {}
+        loss_param_names = {
+            'mse_weight', 'ranking_weight', 'pairwise_weight', 'ndcg_weight',
+            'margin', 'eps', 'delta', 'k', 'temperature', 'weight_temperature',
+            'weighting', 'normalize_targets', 'reduction', 'huber_delta',
+        }
+
+        for key, value in kwargs.items():
+            if key in loss_param_names:
+                # Handle renamed parameters
+                if key == 'weight_temperature':
+                    loss_kwargs['temperature'] = value
+                elif key == 'huber_delta':
+                    loss_kwargs['delta'] = value
+                else:
+                    loss_kwargs[key] = value
+
+        # Try to use the registry first
+        try:
+            # Return components=False for backward compatibility with training loop
+            return create_loss(loss_fn, return_components=False, **loss_kwargs)
+        except Exception as e:
+            # Fallback for backward compatibility with old loss names
+            logger.warning(f"Loss '{loss_fn}' not in registry, using fallback: {e}")
+
+            if loss_fn.lower() == 'l1':
+                return create_loss('mae', return_components=False)
+            else:
+                raise ValueError(
+                    f"Unknown loss function: {loss_fn}. "
+                    f"Available: {LossRegistry.list_losses()}"
+                )
 
     def _create_scheduler(self, scheduler: str, **kwargs):
         """Create learning rate scheduler."""
@@ -200,7 +241,6 @@ class Trainer:
                 factor=kwargs.get('scheduler_factor', 0.5),
                 patience=kwargs.get('scheduler_patience', 10),
                 min_lr=kwargs.get('min_lr', 1e-6),
-                verbose=True
             )
         elif scheduler.lower() == 'cosine':
             return optim.lr_scheduler.CosineAnnealingLR(
@@ -235,7 +275,13 @@ class Trainer:
             # Forward pass
             self.optimizer.zero_grad()
             predictions = self.model(data)
-            loss = self.loss_fn(predictions, data.y)
+
+            # Handle unified loss (returns tuple) vs standard losses
+            loss_result = self.loss_fn(predictions, data.y)
+            if isinstance(loss_result, tuple):
+                loss, _ = loss_result  # Unified loss returns (loss, components)
+            else:
+                loss = loss_result
 
             # Backward pass
             loss.backward()
@@ -290,7 +336,13 @@ class Trainer:
             data = data.to(self.device)
 
             predictions = self.model(data)
-            loss = self.loss_fn(predictions, data.y)
+
+            # Handle unified loss (returns tuple) vs standard losses
+            loss_result = self.loss_fn(predictions, data.y)
+            if isinstance(loss_result, tuple):
+                loss, _ = loss_result
+            else:
+                loss = loss_result
 
             total_loss += loss.item()
             all_predictions.append(predictions)
@@ -365,9 +417,9 @@ class Trainer:
                 if self.writer is not None:
                     self.writer.add_scalar('lr', current_lr, epoch)
 
-                # Early stopping check
+                # Early stopping check (based on Spearman correlation - higher is better)
                 if self.early_stopping_patience is not None:
-                    if self._check_early_stopping(val_metrics['val_loss']):
+                    if self._check_early_stopping(val_metrics['val_spearman']):
                         logger.info(f"Early stopping triggered at epoch {epoch}")
                         break
 
@@ -413,10 +465,17 @@ class Trainer:
         }
 
     def _check_early_stopping(self, current_metric: float) -> bool:
-        """Check if early stopping should be triggered."""
-        if current_metric < self.best_val_metric - self.early_stopping_min_delta:
+        """
+        Check if early stopping should be triggered.
+
+        Uses Spearman correlation as the metric (higher is better).
+        """
+        # For Spearman correlation, higher is better
+        if current_metric > self.best_val_metric + self.early_stopping_min_delta:
             self.best_val_metric = current_metric
             self.early_stopping_counter = 0
+            # Save best model when we improve
+            self.save_checkpoint('best_model.pt', is_best=True)
             return False
         else:
             self.early_stopping_counter += 1
@@ -425,8 +484,25 @@ class Trainer:
             return False
 
     def save_checkpoint(self, filename: str, is_best: bool = False):
-        """Save model checkpoint."""
-        checkpoint_path = self.checkpoint_dir / filename
+        """Save model checkpoint.
+
+        Args:
+            filename: Either a filename (will be saved to checkpoint_dir) or a path (relative or absolute)
+            is_best: If True, also save as 'best_model.pt' in checkpoint_dir
+        """
+        # Handle both paths (with directory components) and plain filenames
+        filepath = Path(filename)
+
+        # If the filename has parent directories, treat it as a full path (relative or absolute)
+        # If it's just a filename (no separators), use the trainer's checkpoint_dir
+        if filepath.parent != Path('.'):
+            # It's a path with directory components
+            checkpoint_path = filepath.resolve()  # Convert to absolute
+            # Ensure parent directory exists
+            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            # It's just a filename - use default checkpoint_dir
+            checkpoint_path = self.checkpoint_dir / filename
 
         checkpoint = {
             'epoch': self.current_epoch,

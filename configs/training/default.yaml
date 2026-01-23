@@ -1,41 +1,52 @@
 # Training configuration
+# Based on ICCV 2025 "Loss Functions for Predictor-based NAS" research findings:
+# - GNN-based predictors work best with weighted loss functions (not combined MSE+ranking)
+# - EXP-GT weighting achieves best top-ranking precision
+# - Z-score normalization is standard for regression targets
+
 optimizer:
-  name: adam
-  lr: 0.001
-  weight_decay: 1e-5
+  name: adamw  # adamw for better regularization
+  lr: 0.001  # Standard LR for GNN training
+  weight_decay: 1e-4
   betas: [0.9, 0.999]
 
 # Learning rate scheduler
 scheduler:
-  name: reduce_on_plateau  # reduce_on_plateau, cosine, step
+  name: cosine  # Cosine annealing for smooth convergence
   mode: min
   factor: 0.5
   patience: 10
   min_lr: 1e-6
+  t_max: 100  # For cosine scheduler
 
 # Training parameters
-epochs: 200
-batch_size: 64
+epochs: 100
+batch_size: 64  # Smaller batch for better gradient signal
 num_workers: 4
 early_stopping:
   enabled: true
-  patience: 20
-  min_delta: 0.0001
+  patience: 15  # Stop if no improvement for 15 epochs
+  min_delta: 0.001
 
-# Loss function
+# Loss function - Weighted MSE (best for GNN predictors per ICCV 2025)
+# Key finding: combining MSE + ranking losses simultaneously HURTS performance
 loss:
-  name: mse  # mse, mae, huber
-  huber_delta: 0.1  # Only for huber loss
+  name: weighted_mse  # Options: weighted_mse, mse, hinge_ranking, listmle
+  # Weighting strategy: 'exp_gt' (best), 'gt', or 'none'
+  weighting: exp_gt
+  weight_temperature: 0.5  # Lower = more uniform, higher = more emphasis on top
+  normalize_targets: true  # Targets are z-score normalized
 
 # Regularization
 regularization:
   gradient_clip: 1.0
+  dropout: 0.1  # Added to model config
 
 # Logging
 logging:
-  log_interval: 10  # Log every N batches
-  eval_interval: 1  # Evaluate every N epochs
-  save_interval: 5  # Save checkpoint every N epochs
+  log_interval: 100  # Log every N batches
+  eval_interval: 1   # Evaluate every epoch
+  save_interval: 10  # Save checkpoint every N epochs
 
 # Metrics
 metrics:

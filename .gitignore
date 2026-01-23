@@ -36,17 +36,18 @@ ENV/
 # Jupyter Notebook
 .ipynb_checkpoints
 
-# Data
-data/raw/*.tfrecord
-data/raw/*.pkl
-data/processed/*.pt
-data/cache/*.pkl
+# Data - ignore raw/processed data files
+data/raw/
+data/processed/
+data/cache/
+!data/.gitkeep
 
-# Experiments
-experiments/logs/**/*
-experiments/checkpoints/**/*.pt
-experiments/results/**/*.csv
-experiments/results/**/*.png
+# Experiments - ignore heavy files, keep results
+experiments/checkpoints/
+experiments/logs/
+
+# Outputs directory
+outputs/
 
 # WandB
 wandb/
@@ -62,5 +63,14 @@ htmlcov/
 
 # MyPy
 .mypy_cache/
-data/nasbench_full.tfrecord
+
+# External dependencies
 external/
+
+# Heavy files (models, archives, TensorBoard)
+*.pt
+*.tar
+*.tar.gz
+*.tfrecord
+*.pkl
+events.out.tfevents.*

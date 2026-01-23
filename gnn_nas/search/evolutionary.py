@@ -6,6 +6,7 @@ by evaluating candidates with the trained GNN predictor instead of
 actually training them.
 """
 
+import os
 import numpy as np
 import logging
 from typing import List, Tuple, Dict, Optional, Any
@@ -13,9 +14,36 @@ from tqdm import tqdm
 import random
 from copy import deepcopy
 
+
+def _patch_tensorflow_for_nasbench():
+    """Patch TensorFlow 2.x for nasbench compatibility."""
+    try:
+        os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
+        import tensorflow as tf
+
+        class DummyClass:
+            pass
+
+        class DummyException(Exception):
+            pass
+
+        if not hasattr(tf.train, 'SessionRunHook'):
+            tf.train.SessionRunHook = DummyClass
+        if not hasattr(tf.train, 'CheckpointSaverListener'):
+            tf.train.CheckpointSaverListener = DummyClass
+        if not hasattr(tf.train, 'NanLossDuringTrainingError'):
+            tf.train.NanLossDuringTrainingError = DummyException
+        if not hasattr(tf.train, 'SessionRunArgs'):
+            tf.train.SessionRunArgs = DummyClass
+    except Exception:
+        pass
+
+
+_patch_tensorflow_for_nasbench()
+
 try:
     from nasbench import api
-except ImportError:
+except (ImportError, AttributeError):
     api = None
 
 from gnn_nas.search.predictor import ArchitecturePredictor

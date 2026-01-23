@@ -1,0 +1,37 @@
+{
+  "timestamp": "2026-01-20T19:18:00.769771",
+  "framework_version": "0.3.0",
+  "benchmark": "NAS-Bench-201",
+  "dataset": "ImageNet16-120",
+  "model": {
+    "name": "gat",
+    "parameters": 162305,
+    "hidden_dim": 128,
+    "num_layers": 5,
+    "dropout": 0.1,
+    "pooling": "mean"
+  },
+  "training": {
+    "epochs": 100,
+    "batch_size": 64,
+    "learning_rate": 0.001,
+    "weight_decay": 0.0001,
+    "patience": 15,
+    "seed": 42,
+    "actual_epochs": 0
+  },
+  "data": {
+    "train_size": 12500,
+    "val_size": 1562,
+    "test_size": 1563
+  },
+  "metrics": {
+    "spearman": 0.9377198142352822,
+    "kendall_tau": 0.7933878036857305,
+    "pearson": 0.9510816335678101,
+    "mse": 0.09680496156215668,
+    "mae": 0.20536619424819946,
+    "r2": 0.9036403894424438
+  },
+  "best_val_spearman": 0
+}

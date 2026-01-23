@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 def load_trained_model(checkpoint_path: str, device: str) -> torch.nn.Module:
     """Load trained model from checkpoint."""
-    checkpoint = torch.load(checkpoint_path, map_location=device)
+    checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
 
     model_config = checkpoint['model_config']
     model_type = model_config['model_type']
@@ -149,18 +149,30 @@ def main():
     # Save results
     logger.info("Saving results...")
 
+    def convert_to_json_serializable(obj):
+        """Convert numpy types to JSON-serializable Python types."""
+        if isinstance(obj, np.ndarray):
+            return obj.tolist()
+        elif isinstance(obj, (np.integer, np.int64, np.int32)):
+            return int(obj)
+        elif isinstance(obj, (np.floating, np.float64, np.float32)):
+            return float(obj)
+        elif isinstance(obj, dict):
+            return {k: convert_to_json_serializable(v) for k, v in obj.items()}
+        elif isinstance(obj, list):
+            return [convert_to_json_serializable(v) for v in obj]
+        return obj
+
     results = {
         'search_method': args.search_method,
         'best_fitness': float(best_fitness),
         'best_adjacency': best_adj.tolist(),
         'best_operations': best_ops,
         'num_evaluations': predictor.get_num_predictions(),
-        'history': {
-            k: [float(v) if isinstance(v, (np.floating, np.integer)) else v
-                for v in vals] if isinstance(vals, list) else vals
-            for k, vals in history.items()
+        'history': convert_to_json_serializable({
+            k: v for k, v in history.items()
             if k != 'best_architecture'  # Skip architecture objects
-        }
+        })
     }
 
     results_path = output_dir / f'{args.search_method}_results.json'

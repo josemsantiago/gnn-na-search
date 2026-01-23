@@ -1,0 +1,37 @@
+{
+  "timestamp": "2026-01-20T14:00:23.393333",
+  "framework_version": "0.3.0",
+  "benchmark": "NAS-Bench-201",
+  "dataset": "cifar10",
+  "model": {
+    "name": "gat",
+    "parameters": 162305,
+    "hidden_dim": 128,
+    "num_layers": 5,
+    "dropout": 0.1,
+    "pooling": "mean"
+  },
+  "training": {
+    "epochs": 100,
+    "batch_size": 64,
+    "learning_rate": 0.001,
+    "weight_decay": 0.0001,
+    "patience": 15,
+    "seed": 42,
+    "actual_epochs": 0
+  },
+  "data": {
+    "train_size": 12500,
+    "val_size": 1562,
+    "test_size": 1563
+  },
+  "metrics": {
+    "spearman": 0.9264815244666638,
+    "kendall_tau": 0.7783348202785955,
+    "pearson": 0.9878371953964233,
+    "mse": 0.02376493625342846,
+    "mae": 0.09101729840040207,
+    "r2": 0.9757346510887146
+  },
+  "best_val_spearman": 0
+}

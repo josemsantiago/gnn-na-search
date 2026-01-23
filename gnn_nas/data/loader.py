@@ -52,7 +52,7 @@ def create_data_loaders(
     """
     logger.info("Creating data loaders...")
 
-    # Create datasets
+    # Create training dataset first to get normalization statistics
     train_dataset = NASBench101Dataset(
         data_path=data_path,
         split='train',
@@ -66,6 +66,10 @@ def create_data_loaders(
         max_samples=max_samples,
     )
 
+    # Get training statistics for consistent normalization across all splits
+    train_stats = train_dataset.get_statistics()
+
+    # Create val and test datasets using training statistics
     val_dataset = NASBench101Dataset(
         data_path=data_path,
         split='val',
@@ -77,6 +81,7 @@ def create_data_loaders(
         seed=seed,
         normalize_target=normalize_target,
         max_samples=max_samples,
+        normalization_stats=train_stats,  # Use training stats for proper ML practice
     )
 
     test_dataset = NASBench101Dataset(
@@ -90,6 +95,7 @@ def create_data_loaders(
         seed=seed,
         normalize_target=normalize_target,
         max_samples=max_samples,
+        normalization_stats=train_stats,  # Use training stats for proper ML practice
     )
 
     # Create data loaders

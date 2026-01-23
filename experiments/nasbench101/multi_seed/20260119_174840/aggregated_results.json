@@ -1,0 +1,14 @@
+{
+  "gin": {
+    "num_seeds": 0,
+    "metrics": {}
+  },
+  "gat": {
+    "num_seeds": 0,
+    "metrics": {}
+  },
+  "gcn": {
+    "num_seeds": 0,
+    "metrics": {}
+  }
+}

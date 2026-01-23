@@ -1,0 +1,26 @@
+{
+  "models": [
+    "gin",
+    "gat",
+    "gcn"
+  ],
+  "seeds": [
+    7270,
+    860,
+    5390,
+    5191,
+    5734
+  ],
+  "config": {
+    "epochs": 100,
+    "batch_size": 64,
+    "learning_rate": 0.001,
+    "hidden_dim": 128,
+    "num_layers": 5,
+    "dropout": 0.1,
+    "patience": 15
+  },
+  "data_path": "data/raw/nasbench_only108.tfrecord",
+  "device": "cpu",
+  "timestamp": "20260119_174840"
+}

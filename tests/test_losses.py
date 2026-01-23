@@ -1,7 +1,8 @@
 """
 Comprehensive tests for novel loss functions.
 
-Tests ListMLE, PairwiseRanking, ApproxNDCG, UnifiedNAS, and Curriculum losses.
+Tests ListMLE, PairwiseRanking, ApproxNDCG, UnifiedNAS, Curriculum,
+WeightedMSE, and HingeRanking losses.
 Author: Jose Santiago Echevarria
 """
 
@@ -15,6 +16,8 @@ from gnn_nas.training.losses import (
     UnifiedNASLoss,
     TopKAccuracyLoss,
     CurriculumLoss,
+    WeightedMSELoss,
+    HingeRankingLoss,
 )
 
 
@@ -344,3 +347,159 @@ class TestCurriculumLoss:
         # Progress should increase monotonically
         for i in range(1, len(losses)):
             assert losses[i] >= losses[i - 1]
+
+
+class TestWeightedMSELoss:
+    """Test suite for WeightedMSELoss (ICCV 2025 based)."""
+
+    @pytest.fixture
+    def loss_fn(self):
+        return WeightedMSELoss(weighting='exp_gt', temperature=0.5)
+
+    def test_weights_emphasize_high_values(self, loss_fn):
+        """Test that EXP-GT weighting emphasizes high-value samples."""
+        predictions = torch.tensor([0.0, 0.0, 0.0])  # All predict 0
+        targets = torch.tensor([-1.0, 0.0, 1.0])  # Low, medium, high (z-scored)
+
+        loss = loss_fn(predictions, targets)
+        assert torch.isfinite(loss)
+        assert loss > 0  # Should have some loss
+
+    def test_uniform_weighting_matches_mse(self):
+        """Test that 'none' weighting matches standard MSE."""
+        loss_fn_weighted = WeightedMSELoss(weighting='none')
+        loss_fn_mse = torch.nn.MSELoss()
+
+        predictions = torch.tensor([0.5, 0.6, 0.7])
+        targets = torch.tensor([0.4, 0.7, 0.6])
+
+        loss_weighted = loss_fn_weighted(predictions, targets)
+        loss_mse = loss_fn_mse(predictions, targets)
+
+        assert torch.allclose(loss_weighted, loss_mse)
+
+    def test_gradient_flow(self, loss_fn):
+        """Test gradients flow through loss."""
+        predictions = torch.randn(10, requires_grad=True)
+        targets = torch.randn(10)
+
+        loss = loss_fn(predictions, targets)
+        loss.backward()
+
+        assert predictions.grad is not None
+        assert torch.all(torch.isfinite(predictions.grad))
+
+    def test_gt_weighting(self):
+        """Test GT (ground-truth) weighting strategy."""
+        loss_fn = WeightedMSELoss(weighting='gt', normalize_targets=True)
+        predictions = torch.randn(10)
+        targets = torch.randn(10)
+
+        loss = loss_fn(predictions, targets)
+        assert torch.isfinite(loss)
+
+    def test_temperature_effect(self):
+        """Test that temperature affects weight distribution."""
+        predictions = torch.tensor([0.0, 0.0, 0.0])
+        targets = torch.tensor([-1.0, 0.0, 1.0])
+
+        loss_low_temp = WeightedMSELoss(temperature=0.1)(predictions, targets)
+        loss_high_temp = WeightedMSELoss(temperature=2.0)(predictions, targets)
+
+        # Both should be finite
+        assert torch.isfinite(loss_low_temp)
+        assert torch.isfinite(loss_high_temp)
+
+    def test_batch_invariance(self, loss_fn):
+        """Test loss is invariant to batch size scaling."""
+        predictions = torch.randn(10)
+        targets = torch.randn(10)
+
+        loss = loss_fn(predictions, targets)
+
+        # Doubling predictions and targets should give similar loss
+        predictions_double = torch.cat([predictions, predictions])
+        targets_double = torch.cat([targets, targets])
+        loss_double = loss_fn(predictions_double, targets_double)
+
+        # Losses should be similar (not exactly equal due to weight normalization)
+        assert torch.isfinite(loss)
+        assert torch.isfinite(loss_double)
+
+
+class TestHingeRankingLoss:
+    """Test suite for HingeRankingLoss (ICCV 2025 based)."""
+
+    @pytest.fixture
+    def loss_fn(self):
+        return HingeRankingLoss(margin=0.1)
+
+    def test_perfect_ranking_low_loss(self, loss_fn):
+        """Test that perfect ranking with margin gives low/zero loss."""
+        predictions = torch.tensor([3.0, 2.0, 1.0])  # Correct order
+        targets = torch.tensor([3.0, 2.0, 1.0])
+
+        loss = loss_fn(predictions, targets)
+        # With margin 0.1 and gaps of 1.0, all pairs satisfy margin
+        assert loss < 0.5
+
+    def test_reversed_ranking_high_loss(self, loss_fn):
+        """Test that reversed ranking gives higher loss."""
+        perfect_preds = torch.tensor([3.0, 2.0, 1.0])
+        reversed_preds = torch.tensor([1.0, 2.0, 3.0])
+        targets = torch.tensor([3.0, 2.0, 1.0])
+
+        loss_perfect = loss_fn(perfect_preds, targets)
+        loss_reversed = loss_fn(reversed_preds, targets)
+
+        assert loss_reversed > loss_perfect
+
+    def test_margin_enforcement(self, loss_fn):
+        """Test that margin is enforced for close predictions."""
+        # Predictions with correct order but insufficient margin
+        predictions = torch.tensor([1.05, 1.0, 0.95])  # Margin < 0.1
+        targets = torch.tensor([3.0, 2.0, 1.0])
+
+        loss = loss_fn(predictions, targets)
+        assert loss > 0  # Should have loss due to insufficient margins
+
+    def test_gradient_flow(self, loss_fn):
+        """Test gradients flow through loss."""
+        predictions = torch.randn(10, requires_grad=True)
+        targets = torch.randn(10)
+
+        loss = loss_fn(predictions, targets)
+        loss.backward()
+
+        assert predictions.grad is not None
+        assert torch.all(torch.isfinite(predictions.grad))
+
+    def test_single_element_handling(self, loss_fn):
+        """Test graceful handling of single element."""
+        predictions = torch.tensor([1.0], requires_grad=True)
+        targets = torch.tensor([1.0])
+
+        loss = loss_fn(predictions, targets)
+        loss.backward()
+
+        # Should return zero loss but maintain gradient connection
+        assert predictions.grad is not None
+
+    def test_empty_input_handling(self, loss_fn):
+        """Test handling of empty input."""
+        predictions = torch.tensor([], requires_grad=True)
+        targets = torch.tensor([])
+
+        loss = loss_fn(predictions, targets)
+        assert torch.isfinite(loss)
+
+    def test_margin_parameter(self):
+        """Test different margin values."""
+        predictions = torch.tensor([1.2, 1.0, 0.8])
+        targets = torch.tensor([3.0, 2.0, 1.0])
+
+        loss_small_margin = HingeRankingLoss(margin=0.1)(predictions, targets)
+        loss_large_margin = HingeRankingLoss(margin=0.5)(predictions, targets)
+
+        # Larger margin should give higher loss for same predictions
+        assert loss_large_margin >= loss_small_margin

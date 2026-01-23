@@ -1,13 +1,17 @@
 # GNN-NAS Innovation Roadmap: A Unified Theory of Architecture Performance Prediction
 
 **Author**: Jose Santiago Echevarria
-**Date**: January 2026
+**Date**: January 2025
+
+---
+
+> **DISCLAIMER**: This is a **FUTURE RESEARCH ROADMAP**, not a description of current implementation. The features, techniques, and theoretical frameworks described in this document are **proposed directions** for future work. The current codebase implements basic GNN-based performance prediction using a GIN model with standard node features. This document outlines potential research extensions.
 
 ---
 
 ## Executive Summary
 
-This document presents a comprehensive innovation roadmap for elevating GNN-based Neural Architecture Search to state-of-the-art status. By synthesizing cutting-edge research from multiple domains—including topological data analysis, spectral graph theory, information theory, optimal transport, causal inference, statistical mechanics, and neural tangent kernel theory—we propose a **unified theoretical framework** that fundamentally advances the field.
+This document presents a research roadmap for extending GNN-based Neural Architecture Search. By synthesizing research from multiple domains—including topological data analysis, spectral graph theory, information theory, optimal transport, causal inference, statistical mechanics, and neural tangent kernel theory—we propose potential future research directions.
 
 ---
 
@@ -334,69 +338,90 @@ class MultiScaleGIN(nn.Module):
 
 ---
 
-## Part IV: Novel Loss Functions
+## Part IV: Loss Functions (Updated Based on ICCV 2025 Research)
 
-### 11. Multi-Objective Loss with Ranking Emphasis
+### 11. Research-Validated Loss Functions
+
+**Critical Finding from ICCV 2025**: For GNN-based NAS predictors, **combining MSE with ranking losses simultaneously often HURTS performance**. The recommended approach is:
+
+1. **For GNN Predictors (GIN, GAT, GCN)**: Use **Weighted MSE with EXP-GT weighting**
+2. **For Limited Data**: Use pure ranking losses (ListMLE, Hinge Ranking)
 
 ```python
-class UnifiedNASLoss(nn.Module):
-    def __init__(self, alpha=0.4, beta=0.3, gamma=0.2, delta=0.1):
+class WeightedMSELoss(nn.Module):
+    """
+    Weighted MSE Loss with EXP-GT weighting strategy.
+
+    Based on ICCV 2025 research "Loss Functions for Predictor-based NAS":
+    - GNN-based predictors work best with weighted loss functions
+    - EXP-GT (exponential of ground-truth) achieves best top-ranking precision
+    """
+
+    def __init__(self, weighting='exp_gt', temperature=0.5, normalize_targets=True):
         super().__init__()
-        self.alpha = alpha  # MSE weight
-        self.beta = beta    # Ranking weight
-        self.gamma = gamma  # VIB weight
-        self.delta = delta  # Spectral regularization weight
+        self.weighting = weighting
+        self.temperature = temperature
+        self.normalize_targets = normalize_targets
 
-    def forward(self, predictions, targets, embeddings, model):
-        # Regression loss
-        mse_loss = F.mse_loss(predictions, targets)
+    def forward(self, predictions, targets):
+        predictions = predictions.view(-1)
+        targets = targets.view(-1)
 
-        # Differentiable ranking loss (ListMLE)
-        ranking_loss = self.listmle_loss(predictions, targets)
+        # Compute squared errors
+        squared_errors = (predictions - targets) ** 2
 
-        # Variational Information Bottleneck
-        vib_loss = self.vib_regularization(embeddings)
+        if self.weighting == 'none':
+            return squared_errors.mean()
 
-        # Spectral regularization (prevent over-smoothing)
-        spectral_loss = self.spectral_regularization(model)
+        # EXP-GT weighting: exp(target * temperature)
+        if self.normalize_targets:
+            shifted_targets = targets - targets.min() + 1.0
+        else:
+            shifted_targets = targets
+        weights = torch.exp(shifted_targets * self.temperature)
 
-        total_loss = (
-            self.alpha * mse_loss +
-            self.beta * ranking_loss +
-            self.gamma * vib_loss +
-            self.delta * spectral_loss
-        )
+        # Normalize weights
+        weights = weights / weights.sum() * len(weights)
 
-        return total_loss, {
-            'mse': mse_loss.item(),
-            'ranking': ranking_loss.item(),
-            'vib': vib_loss.item(),
-            'spectral': spectral_loss.item()
-        }
+        return (weights * squared_errors).mean()
 
-    def listmle_loss(self, predictions, targets):
-        """ListMLE: Listwise ranking loss"""
-        # Sort by true values
-        sorted_indices = torch.argsort(targets, descending=True)
-        sorted_preds = predictions[sorted_indices]
 
-        # Compute log-likelihood
-        max_pred = sorted_preds.max()
-        log_cumsumexp = torch.logcumsumexp(
-            sorted_preds.flip(0) - max_pred, dim=0
-        ).flip(0)
+class HingeRankingLoss(nn.Module):
+    """
+    Hinge Ranking Loss for NAS (stable with limited data).
+    """
 
-        loss = (log_cumsumexp - sorted_preds + max_pred).mean()
-        return loss
+    def __init__(self, margin=0.1):
+        super().__init__()
+        self.margin = margin
 
-    def vib_regularization(self, embeddings):
-        """Variational Information Bottleneck regularization"""
-        # KL divergence from standard normal
-        mu = embeddings.mean(dim=0)
-        sigma = embeddings.std(dim=0)
-        kl_div = 0.5 * (mu ** 2 + sigma ** 2 - 1 - 2 * torch.log(sigma + 1e-8))
-        return kl_div.mean()
+    def forward(self, predictions, targets):
+        pred_diff = predictions.unsqueeze(1) - predictions.unsqueeze(0)
+        target_diff = targets.unsqueeze(1) - targets.unsqueeze(0)
+
+        valid_mask = (target_diff > 0).float()
+        hinge_losses = F.relu(self.margin - pred_diff) * valid_mask
+
+        num_pairs = valid_mask.sum()
+        return hinge_losses.sum() / num_pairs if num_pairs > 0 else 0.0
 ```
+
+### 11.1 Target Normalization (Critical)
+
+**Z-score normalization** is essential to prevent training collapse:
+
+```python
+# Correct: Z-score normalization
+targets_normalized = (targets - mean) / std  # Centers at 0, unit variance
+
+# Wrong: Min-max normalization (causes issues)
+# targets_normalized = (targets - min) / (max - min)  # DO NOT USE
+```
+
+This ensures:
+1. Model initialization (output ~0) matches target center
+2. Gradient signal is meaningful across all samples
+3. Prevents collapse to mean prediction
 
 ---
 

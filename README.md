@@ -4,7 +4,7 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.0+-red.svg)](https://pytorch.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-> **Accelerating Neural Architecture Search by 10,000x using Graph Neural Networks to predict architecture performance WITHOUT training them.**
+> **Using Graph Neural Networks to predict neural architecture performance WITHOUT training them, enabling faster architecture search.**
 
 ## Overview
 
@@ -12,13 +12,12 @@ This repository implements a state-of-the-art approach to Neural Architecture Se
 
 ### Key Features
 
-- **🚀 10,000x Faster**: Predict architecture performance without training
-- **🎯 High Correlation**: Achieve 0.9+ Spearman correlation with true performance
-- **🧠 Multiple GNN Architectures**: GIN, GAT, GCN implementations
-- **🔬 Research-Grade Code**: Clean, well-documented, production-ready
-- **📊 Comprehensive Metrics**: Ranking correlations, top-k accuracy, NDCG
-- **🔍 Advanced Search**: Evolutionary and random search algorithms
-- **📈 Rich Visualization**: TensorBoard integration, matplotlib plots
+- **Multiple GNN Architectures**: GIN, GAT, GCN implementations for performance prediction
+- **Research-Grade Code**: Clean, well-documented, modular design
+- **Comprehensive Metrics**: Ranking correlations (Spearman, Kendall), top-k accuracy, NDCG
+- **Advanced Search**: Evolutionary and random search algorithms
+- **Rich Visualization**: TensorBoard integration, matplotlib plots
+- **Modern Training**: Z-score normalization, weighted MSE loss
 
 ## Architecture
 
@@ -95,14 +94,14 @@ python scripts/train.py experiment.device=cuda:0
 ```bash
 # Evolutionary search with trained model
 python scripts/search.py \
-    --checkpoint experiments/checkpoints/gnn_nas_experiment/best_model.pt \
+    --checkpoint experiments/nasbench101/checkpoints/gin_predictor.pt \
     --search_method evolutionary \
     --num_generations 50 \
     --population_size 100
 
 # Random search baseline
 python scripts/search.py \
-    --checkpoint experiments/checkpoints/gnn_nas_experiment/best_model.pt \
+    --checkpoint experiments/nasbench101/checkpoints/gin_predictor.pt \
     --search_method random \
     --num_samples 1000
 ```
@@ -147,6 +146,7 @@ gnn-na-search/
 │   │   └── gcn.py             # Graph Convolutional Network
 │   ├── training/               # Training infrastructure
 │   │   ├── trainer.py         # Training loop
+│   │   ├── losses.py          # Loss functions (Weighted MSE, etc.)
 │   │   └── metrics.py         # Evaluation metrics
 │   ├── search/                 # Architecture search
 │   │   ├── predictor.py       # Performance predictor
@@ -166,12 +166,14 @@ gnn-na-search/
 │   └── search/                # Search configs
 ├── scripts/                    # Executable scripts
 │   ├── train.py               # Training script
-│   └── search.py              # Search script
+│   ├── search.py              # Search script
+│   └── validate_cross_benchmark.py  # Cross-benchmark validation
 ├── notebooks/                  # Jupyter notebooks
-├── experiments/                # Experiment outputs
-│   ├── checkpoints/           # Model checkpoints
-│   ├── logs/                  # Training logs
-│   └── results/               # Results and plots
+├── experiments/                # Experiment outputs (organized by benchmark)
+│   └── nasbench101/           # NAS-Bench-101 experiments
+│       ├── checkpoints/       # Trained model: gin_predictor.pt
+│       ├── results/           # Validation results and metrics
+│       └── search_results/    # Architecture search outputs
 ├── data/                       # Data directory
 │   ├── raw/                   # Raw NAS-Bench-101 data
 │   ├── processed/             # Processed graphs
@@ -274,23 +276,48 @@ python scripts/train.py model=gat training.epochs=300 experiment.seed=123
 
 ## Results
 
-### Expected Performance
+### Performance Metrics
 
-After training on NAS-Bench-101:
+The model is trained and evaluated on NAS-Bench-101 (423,624 architectures):
 
-| Model | Spearman ρ | Kendall τ | Top-10 Acc | Parameters |
-|-------|-----------|-----------|------------|------------|
-| GIN   | 0.92-0.94 | 0.76-0.80 | 0.70-0.80  | ~500K      |
-| GAT   | 0.90-0.92 | 0.74-0.78 | 0.65-0.75  | ~600K      |
-| GCN   | 0.88-0.90 | 0.72-0.76 | 0.60-0.70  | ~400K      |
+| Model | Parameters | Test Spearman ρ | Test Kendall τ | Test Pearson r | Status |
+|-------|------------|-----------------|----------------|----------------|--------|
+| GIN   | 245,894    | **0.9865**      | **0.9014**     | 0.7293         | Trained |
+| GAT   | ~300K      | -               | -              | -              | Not trained |
+| GCN   | ~200K      | -               | -              | -              | Not trained |
+
+**Validated Training Results (GIN Model)**:
+- **Test Spearman Correlation**: 0.9865
+- **Test Kendall Tau**: 0.9014
+- **Test Pearson Correlation**: 0.7293
+- Training Time: ~5 hours on CPU (17,908 seconds)
+- Dataset Split: 338,899 train / 42,362 val / 42,363 test
+
+**Top-k Accuracy (Test Set)**:
+| Metric | Accuracy |
+|--------|----------|
+| Top-0.1% | 28.57% |
+| Top-0.5% | 49.29% |
+| Top-1% | 57.68% |
+| Top-5% | 77.67% |
+| Top-10% | 87.25% |
+
+**Note on Metrics**: Spearman and Kendall correlations measure rank ordering (most important for NAS), while Pearson measures linear correlation. The lower Pearson (0.73) vs Spearman (0.99) indicates the model excels at ranking architectures but the absolute prediction values have some non-linearity. This is acceptable for NAS where ranking matters more than exact values.
+
+**Training Configuration**:
+- Loss: Weighted MSE with exponential weighting on ground truth
+- Normalization: Z-score (targets centered at 0 with unit variance)
+- Optimizer: AdamW with learning rate 0.001 and weight decay 1e-4
+- Early stopping: Patience of 15 epochs
 
 ### Speedup Analysis
 
-| Method | Time per Architecture | Total Search Time |
-|--------|----------------------|-------------------|
-| Traditional NAS | ~2 hours | ~200,000 hours |
-| GNN-Based NAS | ~0.5 ms | ~5 seconds |
-| **Speedup** | **14,400,000x** | **144,000,000x** |
+| Method | Time per Architecture |
+|--------|----------------------|
+| Traditional NAS (full training) | ~1-2 hours (varies by hardware) |
+| GNN-Based Prediction | ~milliseconds |
+
+*Note: The practical speedup depends on predictor accuracy and the specific NAS application. The predictor eliminates the need to train candidate architectures but requires initial training on a benchmark dataset.*
 
 ## Advanced Features
 
@@ -321,10 +348,10 @@ The graph converter creates rich node features:
 If you use this code in your research, please cite:
 
 ```bibtex
-@software{gnn_nas_2026,
+@software{gnn_nas_2025,
   author = {Jose Santiago Echevarria},
-  title = {Neural Architecture Search Using Graph Neural Networks: A Unified Topological-Spectral Framework},
-  year = {2026},
+  title = {Neural Architecture Search Using Graph Neural Networks},
+  year = {2025},
   url = {https://github.com/josemsantiago/gnn-na-search}
 }
 ```
@@ -361,4 +388,4 @@ This project is licensed under the MIT License.
 
 **Author: Jose Santiago Echevarria**
 
-**Combining GNNs + AutoML + Topological Data Analysis + Spectral Graph Theory for 10,000x faster architecture search**
+**GNN-based performance prediction for Neural Architecture Search**

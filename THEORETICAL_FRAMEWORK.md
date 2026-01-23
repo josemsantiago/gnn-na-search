@@ -2,19 +2,23 @@
 
 **Author**: Jose Santiago Echevarria
 **Version**: 2.0
-**Date**: January 2026
+**Date**: January 2025
+
+---
+
+> **DISCLAIMER**: This document describes a **proposed theoretical framework** for future research. The concepts described here (UART, topological features, spectral features, information-theoretic features) are **NOT yet implemented** in the current codebase. The current implementation uses standard GNN-based performance prediction with basic node features. This document serves as a research roadmap.
 
 ---
 
 ## Abstract
 
-This document presents the theoretical foundations of a novel Graph Neural Network-based approach to Neural Architecture Search (NAS). We introduce the **Unified Architecture Representation Theory (UART)**, which represents neural architectures through four complementary mathematical perspectives: topological, spectral, information-theoretic, and physics-inspired. This multi-view representation enables superior architecture performance prediction by capturing both local structural patterns and global computational properties.
+This document presents a proposed theoretical framework for extending Graph Neural Network-based approaches to Neural Architecture Search (NAS). We describe the **Unified Architecture Representation Theory (UART)** concept, which would represent neural architectures through four complementary mathematical perspectives: topological, spectral, information-theoretic, and physics-inspired. This is a research proposal, not a description of current functionality.
 
 ---
 
 ## 1. Introduction
 
-Neural Architecture Search automates the discovery of high-performing neural network architectures. Traditional NAS methods require training each candidate architecture to evaluate its performance, which is computationally prohibitive. Our approach uses Graph Neural Networks to predict architecture performance directly from structural representations, achieving a **10,000x speedup** over traditional methods.
+Neural Architecture Search automates the discovery of high-performing neural network architectures. Traditional NAS methods require training each candidate architecture to evaluate its performance, which is computationally prohibitive. GNN-based approaches predict architecture performance directly from structural representations, reducing the need to train each candidate.
 
 ### 1.1 Problem Formulation
 
@@ -206,28 +210,51 @@ $$\mathcal{L}_{\text{VIB}} = D_{KL}[q(z|x) \| p(z)]$$
 
 ---
 
-## 5. Loss Functions for Ranking
+## 5. Loss Functions for Performance Prediction
 
-### 5.1 ListMLE (Listwise Ranking)
+### 5.1 Research-Based Loss Function Selection
 
-Directly optimizes ranking likelihood:
+Based on recent research (ICCV 2025: "Loss Functions for Predictor-based NAS"), the choice of loss function significantly impacts GNN-based predictor performance:
+
+**Key Finding**: For GNN-based predictors (GCN, GIN, GAT), **weighted loss functions outperform combined MSE+ranking losses**. Specifically, combining MSE with ranking losses (ListMLE, pairwise) simultaneously often **hurts** performance compared to using a single well-designed loss.
+
+### 5.2 Weighted MSE Loss (Recommended for GNN Predictors)
+
+The weighted MSE loss with EXP-GT (exponential of ground-truth) weighting achieves best top-K ranking precision:
+
+$$\mathcal{L}_{\text{weighted}} = \sum_i w_i \cdot (y_i - \hat{y}_i)^2$$
+
+where weights $w_i = \exp(y_i \cdot \tau)$ emphasize high-performing architectures.
+
+**Parameters**:
+- $\tau$ (temperature): Controls emphasis on top performers (default: 0.5)
+- Higher $\tau$ → more emphasis on top architectures
+
+**Rationale**: In NAS, we care most about correctly ranking top architectures. EXP-GT weighting naturally assigns higher weight to high-performing samples.
+
+### 5.3 Alternative Approaches
+
+**For limited training data**: Pure ranking losses (ListMLE, Hinge Ranking) show more stable performance:
+
+**ListMLE (Listwise Ranking)**:
 $$\mathcal{L}_{\text{ListMLE}} = -\log P(\pi^* | s) = -\sum_{i=1}^n \left(s_{\pi^*(i)} - \log\sum_{j=i}^n e^{s_{\pi^*(j)}}\right)$$
 
-where $\pi^*$ is the ground-truth ranking and $s$ are predicted scores.
+**Hinge Ranking Loss**:
+$$\mathcal{L}_{\text{hinge}} = \sum_{i,j: y_i > y_j} \max(0, m - (\hat{y}_i - \hat{y}_j))$$
 
-**Reference**: Xia, F., et al. (2008). Listwise approach to learning to rank. *ICML*.
+### 5.4 Target Normalization
 
-### 5.2 Unified Multi-Objective Loss
+**Z-score normalization** is essential for effective training:
+$$y_{\text{norm}} = \frac{y - \mu}{\sigma}$$
 
-$$\mathcal{L}_{\text{unified}} = \alpha \cdot \mathcal{L}_{\text{MSE}} + \beta \cdot \mathcal{L}_{\text{ListMLE}} + \gamma \cdot \mathcal{L}_{\text{pairwise}} + \delta \cdot \mathcal{L}_{\text{NDCG}}$$
+where $\mu$ and $\sigma$ are computed from the training set. This:
+1. Centers targets around 0 (matching model initialization)
+2. Provides unit variance for meaningful gradient signal
+3. Prevents collapse to mean prediction
 
-with default weights $\alpha = 0.4$, $\beta = 0.4$, $\gamma = 0.1$, $\delta = 0.1$.
-
-### 5.3 Curriculum Learning
-
-Progressive shift from easy (regression) to hard (ranking) objectives:
-$$w_{\text{MSE}}(t) = 0.6 \cdot (1 - t/T) + 0.2 \cdot t/T$$
-$$w_{\text{ranking}}(t) = 0.2 \cdot (1 - t/T) + 0.5 \cdot t/T$$
+**References**:
+- ICCV 2025: "Loss Functions for Predictor-based NAS"
+- Xia, F., et al. (2008). Listwise approach to learning to rank. *ICML*.
 
 ---
 

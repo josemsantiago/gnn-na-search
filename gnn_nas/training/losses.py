@@ -309,6 +309,147 @@ class UnifiedNASLoss(nn.Module):
         return total_loss, components
 
 
+class WeightedMSELoss(nn.Module):
+    """
+    Weighted MSE Loss with EXP-GT weighting strategy.
+
+    Based on ICCV 2025 research "Loss Functions for Predictor-based NAS":
+    - GNN-based predictors work best with weighted loss functions
+    - EXP-GT (exponential of ground-truth) achieves best top-ranking precision
+    - This outperforms combined MSE+ranking losses for GCN/GNN architectures
+
+    The weighting emphasizes high-performing architectures, which is what
+    we care most about in NAS (finding the best architectures).
+    """
+
+    def __init__(
+        self,
+        weighting: str = 'exp_gt',  # 'exp_gt', 'gt', or 'none'
+        temperature: float = 1.0,
+        normalize_targets: bool = True,
+    ):
+        """
+        Initialize weighted MSE loss.
+
+        Args:
+            weighting: Weighting strategy
+                - 'exp_gt': exp(target * temperature) - best for top-K precision
+                - 'gt': target directly as weight - good general performance
+                - 'none': standard MSE (uniform weights)
+            temperature: Temperature for exp_gt weighting (higher = more emphasis on top)
+            normalize_targets: Whether targets are z-score normalized
+        """
+        super().__init__()
+        self.weighting = weighting
+        self.temperature = temperature
+        self.normalize_targets = normalize_targets
+
+    def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """
+        Compute weighted MSE loss.
+
+        Args:
+            predictions: Predicted scores [batch_size]
+            targets: Ground truth values [batch_size]
+
+        Returns:
+            Weighted MSE loss
+        """
+        predictions = predictions.view(-1)
+        targets = targets.view(-1)
+
+        # Compute squared errors
+        squared_errors = (predictions - targets) ** 2
+
+        if self.weighting == 'none':
+            return squared_errors.mean()
+
+        # Compute weights based on target values
+        if self.weighting == 'exp_gt':
+            # For z-score normalized targets, shift to positive range
+            if self.normalize_targets:
+                # Targets are z-scored (mean=0, std=1), so shift to positive
+                shifted_targets = targets - targets.min() + 1.0
+            else:
+                shifted_targets = targets
+            weights = torch.exp(shifted_targets * self.temperature)
+        elif self.weighting == 'gt':
+            if self.normalize_targets:
+                # Shift z-scored targets to positive range
+                weights = targets - targets.min() + 1.0
+            else:
+                weights = targets + 1e-6  # Avoid zero weights
+        else:
+            raise ValueError(f"Unknown weighting strategy: {self.weighting}")
+
+        # Normalize weights to sum to batch_size (preserves loss scale)
+        weights = weights / weights.sum() * len(weights)
+
+        # Weighted mean
+        return (weights * squared_errors).mean()
+
+
+class HingeRankingLoss(nn.Module):
+    """
+    Hinge Ranking Loss (HR) for NAS.
+
+    Based on ICCV 2025 research: HR shows stable advantages on overall
+    ranking performance, especially with limited training data.
+
+    This is a pairwise ranking loss with hinge margin.
+    """
+
+    def __init__(self, margin: float = 0.1):
+        """
+        Initialize hinge ranking loss.
+
+        Args:
+            margin: Minimum margin between correctly ordered pairs
+        """
+        super().__init__()
+        self.margin = margin
+
+    def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """
+        Compute hinge ranking loss.
+
+        Args:
+            predictions: Predicted scores [batch_size]
+            targets: Ground truth values [batch_size]
+
+        Returns:
+            Hinge ranking loss
+        """
+        predictions = predictions.view(-1)
+        targets = targets.view(-1)
+
+        n = len(predictions)
+        if n < 2:
+            return predictions.sum() * 0.0
+
+        # Efficient pairwise computation using broadcasting
+        # pred_diff[i,j] = pred[i] - pred[j]
+        pred_diff = predictions.unsqueeze(1) - predictions.unsqueeze(0)
+        # target_diff[i,j] = target[i] - target[j]
+        target_diff = targets.unsqueeze(1) - targets.unsqueeze(0)
+
+        # We want: if target[i] > target[j], then pred[i] > pred[j] + margin
+        # Loss = max(0, margin - pred_diff) when target_diff > 0
+
+        # Create mask for valid pairs (i > j in target)
+        valid_mask = (target_diff > 0).float()
+
+        # Hinge loss: max(0, margin - pred_diff)
+        hinge_losses = F.relu(self.margin - pred_diff) * valid_mask
+
+        # Average over valid pairs
+        num_pairs = valid_mask.sum()
+        if num_pairs == 0:
+            return predictions.sum() * 0.0
+
+        return hinge_losses.sum() / num_pairs
+
+
 class TopKAccuracyLoss(nn.Module):
     """
     Differentiable approximation of Top-K accuracy loss.

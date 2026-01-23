@@ -5,7 +5,8 @@ architecture:
   hidden_dim: 128
   output_dim: 1
   dropout: 0.1
-  aggregation: mean
+  pooling: mean  # mean, sum, max, attention
+  attention_dim: 64  # Only used for attention pooling
 
 # GCN-specific parameters
 gcn:
@@ -13,9 +14,7 @@ gcn:
   add_self_loops: true
   normalize: true
 
-pooling:
-  type: global_mean_pool
-
+# Output head
 output_head:
   hidden_dims: [256, 128, 64]
   activation: relu

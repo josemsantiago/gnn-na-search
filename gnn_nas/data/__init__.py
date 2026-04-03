@@ -1,58 +1,52 @@
 """
 Data loading and preprocessing for NAS benchmarks.
 
-This module provides dataset classes and utilities for:
-- NAS-Bench-101: 423,624 architectures with CIFAR-10 results
-- NAS-Bench-201: 15,625 architectures with CIFAR-10/100 and ImageNet-16-120 results
-- Graph conversion utilities
-- Advanced feature extraction (topological, spectral, information-theoretic)
+Supports:
+- NAS-Bench-101: 423,624 architectures, graph conversion from tfrecord
+- NAS-Bench-201: 15,625 architectures, NATS-Bench API integration
+- NAS-Bench-301: DARTS search space, surrogate-based (~10^18 architectures)
+- TransNAS-Bench-101: 4,096 architectures, 7 tasks, cross-task transfer
+- Advanced features: topological, spectral, information-theoretic
 
 Author: Jose Santiago Echevarria
 """
 
-# NAS-Bench-101
-from gnn_nas.data.dataset import NASBench101Dataset
 from gnn_nas.data.graph_converter import ArchitectureGraph, architecture_to_graph
-from gnn_nas.data.loader import create_data_loaders
-
-# NAS-Bench-201
+from gnn_nas.data.nasbench_official_reader import NASBenchOfficial
 from gnn_nas.data.nasbench201 import (
-    NASBench201Dataset,
     NASBench201API,
     NASBench201Architecture,
     NASBench201GraphConverter,
+    NASBench201Dataset,
     create_nasbench201_loaders,
-    adapt_nasbench101_model_to_201,
 )
-
-# Advanced features
 from gnn_nas.data.advanced_features import (
     TopologicalFeatureExtractor,
     SpectralFeatureExtractor,
     InformationTheoreticFeatureExtractor,
     NTKFeatureExtractor,
     UnifiedFeatureExtractor,
-    compute_advanced_node_features,
 )
 
 __all__ = [
     # NAS-Bench-101
-    "NASBench101Dataset",
     "ArchitectureGraph",
     "architecture_to_graph",
-    "create_data_loaders",
+    "NASBenchOfficial",
     # NAS-Bench-201
-    "NASBench201Dataset",
     "NASBench201API",
     "NASBench201Architecture",
     "NASBench201GraphConverter",
+    "NASBench201Dataset",
     "create_nasbench201_loaders",
-    "adapt_nasbench101_model_to_201",
-    # Advanced features
+    # Features
     "TopologicalFeatureExtractor",
     "SpectralFeatureExtractor",
     "InformationTheoreticFeatureExtractor",
     "NTKFeatureExtractor",
     "UnifiedFeatureExtractor",
-    "compute_advanced_node_features",
 ]
+
+# NB-301 and TransNAS are optional imports (large dependencies)
+# Import directly: from gnn_nas.data.nasbench301 import load_nb301_graphs
+# Import directly: from gnn_nas.data.transnasbench import load_transnas_graphs

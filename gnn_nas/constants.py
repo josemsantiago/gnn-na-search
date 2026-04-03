@@ -62,7 +62,7 @@ class NASBench101:
 
     # Data URL
     DATA_URL: str = 'https://storage.googleapis.com/nasbench/nasbench_only108.tfrecord'
-    DEFAULT_DATA_PATH: str = 'data/raw/nasbench_only108.tfrecord'
+    DEFAULT_DATA_PATH: str = 'data/raw/nb101/nasbench_only108.tfrecord'
 
 
 class NASBench201:
@@ -90,7 +90,7 @@ class NASBench201:
     # Benchmark size
     TOTAL_ARCHITECTURES: int = 15625  # 5^6 possible architectures
 
-    DEFAULT_DATA_PATH: str = 'data/raw/NATS-tss-v1_0-3ffb9-simple'
+    DEFAULT_DATA_PATH: str = 'data/raw/nb201/NATS-tss-v1_0-3ffb9-simple'
 
 
 class NASBench301:

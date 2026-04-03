@@ -254,6 +254,8 @@ class ModelConfigurationError(ModelError):
             context=context,
             suggestion=suggestion,
         )
+        self.parameter = parameter
+        self.valid_values = valid_values
 
 
 class ModelInitializationError(ModelError):
@@ -462,6 +464,8 @@ class SearchConvergenceError(SearchError):
             context=context,
             suggestion="Try increasing population size, generations, or adjusting mutation rate",
         )
+        self.generations = generations
+        self.best_fitness = best_fitness
 
 
 class ConstraintViolationError(SearchError):
@@ -576,11 +580,21 @@ class ErrorAggregator:
         return len(self.errors)
 
     @property
+    def has_errors(self) -> bool:
+        """Return whether any errors have been recorded."""
+        return self.error_count > 0
+
+    @property
     def error_rate(self) -> float:
         """Return error rate as fraction."""
         if self.total_processed == 0:
             return 0.0
         return self.error_count / self.total_processed
+
+    def clear(self):
+        """Reset the aggregator, clearing all errors and counts."""
+        self.errors.clear()
+        self.total_processed = 0
 
     def get_summary(self) -> Dict[str, Any]:
         """Get error summary."""
@@ -594,6 +608,7 @@ class ErrorAggregator:
             'operation': self.operation_name,
             'total_processed': self.total_processed,
             'total_errors': self.error_count,
+            'error_count': self.error_count,
             'error_rate': self.error_rate,
             'errors_by_type': error_types,
             'sample_errors': self.errors[:5],  # First 5 for inspection

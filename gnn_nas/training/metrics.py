@@ -63,9 +63,15 @@ def compute_metrics(
     metrics[f'{prefix}r2'] = _r2_score(targets, predictions)
 
     # Ranking correlation metrics (most important for NAS)
-    pearson_corr, pearson_p = pearsonr(predictions, targets)
-    spearman_corr, spearman_p = spearmanr(predictions, targets)
-    kendall_corr, kendall_p = kendalltau(predictions, targets)
+    # Guard against constant inputs where correlation is undefined
+    if np.std(predictions) < 1e-12 or np.std(targets) < 1e-12:
+        pearson_corr, pearson_p = 0.0, 1.0
+        spearman_corr, spearman_p = 0.0, 1.0
+        kendall_corr, kendall_p = 0.0, 1.0
+    else:
+        pearson_corr, pearson_p = pearsonr(predictions, targets)
+        spearman_corr, spearman_p = spearmanr(predictions, targets)
+        kendall_corr, kendall_p = kendalltau(predictions, targets)
 
     metrics[f'{prefix}pearson'] = pearson_corr
     metrics[f'{prefix}pearson_p'] = pearson_p
@@ -79,7 +85,58 @@ def compute_metrics(
         if len(targets) >= k:
             metrics[f'{prefix}top{k}_acc'] = top_k_accuracy(predictions, targets, k)
 
+    # Top-k% precision (percentage-based, adapts to dataset size)
+    for k_pct in [0.01, 0.05, 0.10]:
+        k_abs = max(1, int(np.ceil(len(targets) * k_pct)))
+        if len(targets) >= k_abs:
+            label = f"{int(k_pct * 100)}"
+            metrics[f'{prefix}top{label}pct_precision'] = top_k_precision(
+                predictions, targets, k_pct
+            )
+
     return metrics
+
+
+def top_k_precision(
+    predictions: Union[np.ndarray, torch.Tensor],
+    targets: Union[np.ndarray, torch.Tensor],
+    k_percent: float,
+) -> float:
+    """
+    Top-k% precision: fraction of true top-k% architectures that appear
+    in the predicted top-k%.
+
+    This is a percentage-based variant of top-k accuracy that adapts to
+    the size of the evaluation set, making it comparable across benchmarks
+    of different sizes.
+
+    Args:
+        predictions: Predicted performance values.
+        targets: Ground-truth performance values.
+        k_percent: Fraction of architectures to consider as "top", e.g.
+            0.01 for top-1%, 0.05 for top-5%, 0.10 for top-10%.
+
+    Returns:
+        Precision score between 0.0 and 1.0.
+    """
+    if isinstance(predictions, torch.Tensor):
+        predictions = predictions.detach().cpu().numpy()
+    if isinstance(targets, torch.Tensor):
+        targets = targets.detach().cpu().numpy()
+
+    predictions = predictions.flatten()
+    targets = targets.flatten()
+
+    k = max(1, int(np.ceil(len(targets) * k_percent)))
+
+    if len(targets) < k:
+        return 0.0
+
+    pred_top_k = set(np.argsort(predictions)[-k:])
+    true_top_k = set(np.argsort(targets)[-k:])
+
+    overlap = len(pred_top_k & true_top_k)
+    return overlap / k
 
 
 def top_k_accuracy(
@@ -241,7 +298,7 @@ class RankCorrelation:
         if idcg == 0:
             return 0.0
 
-        return dcg / idcg
+        return max(0.0, min(1.0, dcg / idcg))
 
 
 def mean_reciprocal_rank(

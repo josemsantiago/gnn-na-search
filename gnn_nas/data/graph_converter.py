@@ -45,9 +45,20 @@ class ArchitectureGraph:
         self.num_nodes = len(operations)
 
         # Validate
-        assert adjacency_matrix.shape[0] == adjacency_matrix.shape[1]
-        assert adjacency_matrix.shape[0] == len(operations)
-        assert operations[0] == 'input' and operations[-1] == 'output'
+        if adjacency_matrix.shape[0] != adjacency_matrix.shape[1]:
+            raise ValueError(
+                f"Adjacency matrix must be square, got shape {adjacency_matrix.shape}"
+            )
+        if adjacency_matrix.shape[0] != len(operations):
+            raise ValueError(
+                f"Adjacency matrix size ({adjacency_matrix.shape[0]}) must match "
+                f"number of operations ({len(operations)})"
+            )
+        if operations[0] != 'input' or operations[-1] != 'output':
+            raise ValueError(
+                f"Operations must start with 'input' and end with 'output', "
+                f"got '{operations[0]}' and '{operations[-1]}'"
+            )
 
     def to_pyg_data(self, target: Optional[float] = None) -> Data:
         """
@@ -281,7 +292,9 @@ class ArchitectureGraph:
 def architecture_to_graph(
     adjacency_matrix: np.ndarray,
     operations: List[str],
-    target: Optional[float] = None
+    target: Optional[float] = None,
+    compute_uart: bool = False,
+    compute_reverse_edges: bool = False,
 ) -> Data:
     """
     Convenience function to convert architecture to PyG Data.
@@ -290,12 +303,28 @@ def architecture_to_graph(
         adjacency_matrix: Binary adjacency matrix
         operations: List of operation names
         target: Optional target value
+        compute_uart: If True, compute and attach 36-dim UART graph features
+        compute_reverse_edges: If True, attach reversed edge index for bidirectional encoding
 
     Returns:
-        PyTorch Geometric Data object
+        PyTorch Geometric Data object with optional uart_features and rev_edge_index
     """
     arch_graph = ArchitectureGraph(adjacency_matrix, operations)
-    return arch_graph.to_pyg_data(target)
+    data = arch_graph.to_pyg_data(target)
+
+    if compute_uart:
+        from gnn_nas.data.advanced_features import UnifiedFeatureExtractor
+        extractor = UnifiedFeatureExtractor()
+        uart_vec = extractor.extract_concatenated_features(adjacency_matrix)
+        # Replace any NaN/Inf with 0
+        uart_vec = np.nan_to_num(uart_vec, nan=0.0, posinf=0.0, neginf=0.0)
+        data.uart_features = torch.tensor(uart_vec, dtype=torch.float32)
+
+    if compute_reverse_edges:
+        # Reverse the edge direction: swap src and dst
+        data.rev_edge_index = data.edge_index.flip(0)
+
+    return data
 
 
 def batch_architectures_to_graphs(

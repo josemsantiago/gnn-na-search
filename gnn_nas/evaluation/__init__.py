@@ -1,66 +1,55 @@
 """
-Evaluation, visualization, and analysis tools for GNN-NAS.
+Evaluation utilities for NAS performance prediction.
 
-This module provides comprehensive tools for:
-- Training visualization and history plotting
-- Prediction analysis and error examination
-- Model explainability and feature attribution
-- Uncertainty quantification and calibration
-- Architecture search result analysis
+Provides baselines, publication figures, statistical tests, and uncertainty estimation.
 
 Author: Jose Santiago Echevarria
 """
 
-# Visualization
-from gnn_nas.evaluation.visualize import (
-    plot_training_history,
-    plot_predictions_vs_truth,
-    plot_search_history,
-    plot_architecture_distribution,
+from gnn_nas.evaluation.baselines import (
+    RandomForestBaseline,
+    XGBoostBaseline,
+    MLPBaseline,
+    FlatFeatureExtractor,
 )
-
-# Explainability
-from gnn_nas.evaluation.explainability import (
-    GradientFeatureImportance,
-    ErrorAnalyzer,
-    ArchitectureSimilarity,
-    PredictionExplainer,
-    PredictionExplanation,
+from gnn_nas.evaluation.statistics import (
+    bootstrap_ci,
+    wilcoxon_test,
+    bonferroni_correct,
+    format_mean_std,
+    format_mean_ci,
 )
-
-# Uncertainty Quantification
+from gnn_nas.evaluation.figures import (
+    plot_sample_efficiency,
+    plot_prediction_scatter,
+    plot_feature_importance,
+    plot_search_convergence,
+)
 from gnn_nas.evaluation.uncertainty import (
     MCDropoutUncertainty,
     DeepEnsembleUncertainty,
-    EvidentialHead,
-    EvidentialLoss,
     CalibrationAnalyzer,
-    DistanceBasedUncertainty,
-    UnifiedUncertaintyEstimator,
     UncertaintyEstimate,
     CalibrationMetrics,
 )
 
 __all__ = [
-    # Visualization
-    "plot_training_history",
-    "plot_predictions_vs_truth",
-    "plot_search_history",
-    "plot_architecture_distribution",
-    # Explainability
-    "GradientFeatureImportance",
-    "ErrorAnalyzer",
-    "ArchitectureSimilarity",
-    "PredictionExplainer",
-    "PredictionExplanation",
-    # Uncertainty
+    "RandomForestBaseline",
+    "XGBoostBaseline",
+    "MLPBaseline",
+    "FlatFeatureExtractor",
+    "bootstrap_ci",
+    "wilcoxon_test",
+    "bonferroni_correct",
+    "format_mean_std",
+    "format_mean_ci",
+    "plot_sample_efficiency",
+    "plot_prediction_scatter",
+    "plot_feature_importance",
+    "plot_search_convergence",
     "MCDropoutUncertainty",
     "DeepEnsembleUncertainty",
-    "EvidentialHead",
-    "EvidentialLoss",
     "CalibrationAnalyzer",
-    "DistanceBasedUncertainty",
-    "UnifiedUncertaintyEstimator",
     "UncertaintyEstimate",
     "CalibrationMetrics",
 ]

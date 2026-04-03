@@ -1,41 +1,35 @@
 # Training configuration
-# Based on ICCV 2025 "Loss Functions for Predictor-based NAS" research findings:
-# - GNN-based predictors work best with weighted loss functions (not combined MSE+ranking)
-# - EXP-GT weighting achieves best top-ranking precision
-# - Z-score normalization is standard for regression targets
+# Unified protocol matching community standard
+# (White et al., NeurIPS 2021; NASLib):
+# - 100 fixed epochs, full-batch, Adam lr=0.001 (no weight decay)
+# - Cosine annealing LR schedule (T_max=100)
+# - Hinge ranking loss (margin=0.1)
+# - Gradient clipping (max_norm=1.0)
+# - No early stopping, no validation split
+# - All N training samples used for training
+# Applied uniformly to ALL models including GATES
 
 optimizer:
-  name: adamw  # adamw for better regularization
-  lr: 0.001  # Standard LR for GNN training
-  weight_decay: 1e-4
+  name: adam
+  lr: 0.001
   betas: [0.9, 0.999]
 
-# Learning rate scheduler
+# Cosine annealing LR schedule (decays to 0 over 100 epochs)
 scheduler:
-  name: cosine  # Cosine annealing for smooth convergence
-  mode: min
-  factor: 0.5
-  patience: 10
-  min_lr: 1e-6
-  t_max: 100  # For cosine scheduler
+  name: cosine_annealing
+  T_max: 100
 
 # Training parameters
-epochs: 100
-batch_size: 64  # Smaller batch for better gradient signal
+epochs: 80
+batch_size: full  # Full-batch training (all samples per step)
 num_workers: 4
 early_stopping:
-  enabled: true
-  patience: 15  # Stop if no improvement for 15 epochs
-  min_delta: 0.001
+  enabled: false
 
-# Loss function - Weighted MSE (best for GNN predictors per ICCV 2025)
-# Key finding: combining MSE + ranking losses simultaneously HURTS performance
+# Loss function - Hinge ranking loss (community standard for NAS predictors)
 loss:
-  name: weighted_mse  # Options: weighted_mse, mse, hinge_ranking, listmle
-  # Weighting strategy: 'exp_gt' (best), 'gt', or 'none'
-  weighting: exp_gt
-  weight_temperature: 0.5  # Lower = more uniform, higher = more emphasis on top
-  normalize_targets: true  # Targets are z-score normalized
+  name: hinge_ranking
+  margin: 0.1
 
 # Regularization
 regularization:

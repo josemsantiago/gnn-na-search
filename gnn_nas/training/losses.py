@@ -313,7 +313,7 @@ class WeightedMSELoss(nn.Module):
     """
     Weighted MSE Loss with EXP-GT weighting strategy.
 
-    Based on ICCV 2025 research "Loss Functions for Predictor-based NAS":
+    Based on standard ranking loss approaches":
     - GNN-based predictors work best with weighted loss functions
     - EXP-GT (exponential of ground-truth) achieves best top-ranking precision
     - This outperforms combined MSE+ranking losses for GCN/GNN architectures

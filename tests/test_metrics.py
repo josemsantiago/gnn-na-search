@@ -170,8 +170,9 @@ class TestMeanReciprocalRank:
         targets = np.array([5.0, 4.0, 3.0, 2.0, 1.0])
 
         mrr = mean_reciprocal_rank(predictions, targets, k=3)
-        # Perfect ranking: RR = [1, 1, 1], MRR = 1.0
-        assert np.isclose(mrr, 1.0)
+        # True top-3 indices are [0,1,2] at predicted ranks [1,2,3]
+        # RR = [1/1, 1/2, 1/3], MRR = 11/18 ≈ 0.611
+        assert np.isclose(mrr, 11.0 / 18.0, atol=1e-6)
 
     def test_mrr_reversed_ranking(self):
         """Test MRR with completely reversed ranking."""

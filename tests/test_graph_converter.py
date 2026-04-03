@@ -199,7 +199,7 @@ class TestArchitectureGraph:
 
         assert data.y is not None
         assert data.y.shape == (1,)
-        assert data.y.item() == target
+        assert abs(data.y.item() - target) < 1e-6
 
     def test_batch_conversion(self):
         """Test batch conversion of architectures."""
@@ -215,8 +215,8 @@ class TestArchitectureGraph:
         graphs = batch_architectures_to_graphs(architectures, targets)
 
         assert len(graphs) == 2
-        assert graphs[0].y.item() == 0.9
-        assert graphs[1].y.item() == 0.85
+        assert abs(graphs[0].y.item() - 0.9) < 1e-6
+        assert abs(graphs[1].y.item() - 0.85) < 1e-6
 
     def test_feature_determinism(self):
         """Test that feature generation is deterministic."""

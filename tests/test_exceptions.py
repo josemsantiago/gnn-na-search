@@ -73,13 +73,13 @@ class TestDataNotFoundError:
         error = DataNotFoundError(path='/path/to/file')
         assert 'path' in str(error).lower() or '/path/to/file' in str(error)
 
-    def test_with_message(self):
-        """Test error with custom message."""
+    def test_with_download_url(self):
+        """Test error with download URL."""
         error = DataNotFoundError(
             path='/data/file.tfrecord',
-            message='Please download the dataset',
+            download_url='https://storage.googleapis.com/nasbench/nasbench_full.tfrecord',
         )
-        assert 'download' in str(error).lower()
+        assert 'download' in str(error).lower() or 'storage.googleapis' in str(error)
 
     def test_attributes(self):
         """Test error attributes."""
@@ -93,22 +93,23 @@ class TestDataValidationError:
     def test_basic_creation(self):
         """Test basic error creation."""
         error = DataValidationError(
+            message='batch_size must be positive',
             field='batch_size',
-            value=-1,
-            constraint='must be positive',
+            actual=-1,
+            expected='positive integer',
         )
         assert 'batch_size' in str(error)
         assert 'positive' in str(error).lower()
 
     def test_attributes(self):
-        """Test error attributes."""
+        """Test error attributes via context."""
         error = DataValidationError(
+            message='learning_rate must be > 0',
             field='learning_rate',
-            value=0,
-            constraint='must be > 0',
+            actual=0,
         )
-        assert error.field == 'learning_rate'
-        assert error.value == 0
+        assert error.context['field'] == 'learning_rate'
+        assert error.context['actual'] == 0
 
 
 class TestModelConfigurationError:
@@ -131,7 +132,7 @@ class TestModelConfigurationError:
             reason='Unknown pooling method',
             valid_values=['mean', 'sum', 'max'],
         )
-        assert 'mean' in str(error) or error.valid_values is not None
+        assert error.valid_values == ['mean', 'sum', 'max']
 
     def test_valid_values_attribute(self):
         """Test valid_values attribute."""
@@ -142,6 +143,7 @@ class TestModelConfigurationError:
             valid_values=['gin', 'gat', 'gcn'],
         )
         assert error.valid_values == ['gin', 'gat', 'gcn']
+        assert error.parameter == 'model'
 
 
 class TestArchitectureProcessingError:
@@ -149,18 +151,20 @@ class TestArchitectureProcessingError:
 
     def test_basic_creation(self):
         """Test basic error creation."""
-        error = ArchitectureProcessingError(arch_id='abc123')
+        error = ArchitectureProcessingError(
+            arch_hash='abc123',
+            reason='Processing failed',
+        )
         assert 'abc123' in str(error)
 
     def test_with_details(self):
-        """Test error with detailed message."""
+        """Test error attributes."""
         error = ArchitectureProcessingError(
-            arch_id='xyz789',
-            message='Graph conversion failed',
-            details={'nodes': 7, 'edges': 12},
+            arch_hash='xyz789',
+            reason='Graph conversion failed',
         )
-        assert error.arch_id == 'xyz789'
-        assert error.details is not None
+        assert error.arch_hash == 'xyz789'
+        assert 'Graph conversion failed' in str(error)
 
 
 class TestErrorAggregator:
@@ -168,7 +172,7 @@ class TestErrorAggregator:
 
     def test_basic_aggregation(self):
         """Test basic error aggregation."""
-        agg = ErrorAggregator()
+        agg = ErrorAggregator(operation_name="test")
 
         agg.add(ValueError("Error 1"))
         agg.add(ValueError("Error 2"))
@@ -178,7 +182,7 @@ class TestErrorAggregator:
 
     def test_total_tracking(self):
         """Test total count tracking."""
-        agg = ErrorAggregator()
+        agg = ErrorAggregator(operation_name="test")
 
         for i in range(10):
             agg.total_processed += 1
@@ -190,7 +194,7 @@ class TestErrorAggregator:
 
     def test_error_rate(self):
         """Test error rate calculation."""
-        agg = ErrorAggregator()
+        agg = ErrorAggregator(operation_name="test")
         agg.total_processed = 100
 
         for i in range(20):
@@ -200,7 +204,7 @@ class TestErrorAggregator:
 
     def test_raise_if_errors_below_threshold(self):
         """Test that no error is raised below threshold."""
-        agg = ErrorAggregator()
+        agg = ErrorAggregator(operation_name="test")
         agg.total_processed = 100
 
         for i in range(5):
@@ -211,7 +215,7 @@ class TestErrorAggregator:
 
     def test_raise_if_errors_above_threshold(self):
         """Test that error is raised above threshold."""
-        agg = ErrorAggregator()
+        agg = ErrorAggregator(operation_name="test")
         agg.total_processed = 100
 
         for i in range(20):
@@ -223,7 +227,7 @@ class TestErrorAggregator:
 
     def test_context_tracking(self):
         """Test error context tracking."""
-        agg = ErrorAggregator()
+        agg = ErrorAggregator(operation_name="test")
 
         agg.add(
             ValueError("Test error"),
@@ -235,7 +239,7 @@ class TestErrorAggregator:
 
     def test_get_summary(self):
         """Test getting error summary."""
-        agg = ErrorAggregator()
+        agg = ErrorAggregator(operation_name="test")
         agg.total_processed = 50
 
         agg.add(ValueError("Error 1"))
@@ -252,7 +256,7 @@ class TestErrorAggregator:
 
     def test_clear(self):
         """Test clearing aggregator."""
-        agg = ErrorAggregator()
+        agg = ErrorAggregator(operation_name="test")
         agg.total_processed = 100
         agg.add(ValueError("Error"))
 
@@ -264,7 +268,7 @@ class TestErrorAggregator:
 
     def test_empty_aggregator(self):
         """Test empty aggregator behavior."""
-        agg = ErrorAggregator()
+        agg = ErrorAggregator(operation_name="test")
 
         assert agg.error_count == 0
         assert agg.error_rate == 0.0
@@ -272,7 +276,7 @@ class TestErrorAggregator:
 
     def test_has_errors_property(self):
         """Test has_errors property."""
-        agg = ErrorAggregator()
+        agg = ErrorAggregator(operation_name="test")
         assert not agg.has_errors
 
         agg.add(ValueError("Error"))
@@ -286,7 +290,7 @@ class TestExceptionMessages:
         """Test DataNotFoundError message content."""
         error = DataNotFoundError(
             path='/data/nasbench.tfrecord',
-            message='Download from Google Storage',
+            download_url='https://storage.googleapis.com/nasbench',
         )
         msg = str(error)
 
@@ -304,11 +308,12 @@ class TestExceptionMessages:
 
         # The valid values should be accessible
         assert error.valid_values == ['relu', 'leaky_relu', 'elu']
+        assert error.parameter == 'activation'
 
     def test_search_convergence_message(self):
         """Test SearchConvergenceError message."""
         error = SearchConvergenceError(
-            message='Search did not improve',
+            reason='Search did not improve',
             generations=50,
             best_fitness=0.85,
         )

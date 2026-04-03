@@ -21,7 +21,7 @@ from gnn_nas.evaluation.uncertainty import (
     UncertaintyEstimate,
     CalibrationMetrics,
 )
-from gnn_nas.models.registry import create_model
+from gnn_nas.models.gin import GINPredictor
 
 
 # =============================================================================
@@ -31,7 +31,7 @@ from gnn_nas.models.registry import create_model
 @pytest.fixture
 def simple_model():
     """Create a simple GNN model for testing."""
-    return create_model('gin', input_dim=11, hidden_dim=32, num_layers=2, dropout=0.2)
+    return GINPredictor(input_dim=11, hidden_dim=32, num_layers=2, dropout=0.2)
 
 
 @pytest.fixture
@@ -139,7 +139,7 @@ class TestDeepEnsembleUncertainty:
         """Test ensemble initialization."""
         # Create multiple models (in practice would be trained differently)
         models = [
-            create_model('gin', input_dim=11, hidden_dim=32, num_layers=2)
+            GINPredictor(input_dim=11, hidden_dim=32, num_layers=2)
             for _ in range(3)
         ]
 
@@ -149,7 +149,7 @@ class TestDeepEnsembleUncertainty:
     def test_predict_with_uncertainty(self, simple_graph):
         """Test ensemble prediction."""
         models = [
-            create_model('gin', input_dim=11, hidden_dim=32, num_layers=2)
+            GINPredictor(input_dim=11, hidden_dim=32, num_layers=2)
             for _ in range(3)
         ]
 

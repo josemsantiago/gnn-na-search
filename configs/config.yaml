@@ -3,7 +3,6 @@ defaults:
   - model: gin
   - data: nasbench101
   - training: default
-  - search: evolutionary
   - _self_
 
 # Experiment settings

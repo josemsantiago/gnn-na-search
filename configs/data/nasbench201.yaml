@@ -1,0 +1,46 @@
+# NAS-Bench-201 dataset configuration
+name: nasbench201
+dataset_path: data/raw/nb201/NATS-tss-v1_0-3ffb9-simple
+
+# Evaluation datasets (NAS-Bench-201 evaluates on all three)
+datasets:
+  - cifar10
+  - cifar100
+  - ImageNet16-120
+
+# Data split
+split:
+  train_ratio: 0.8
+  val_ratio: 0.1
+  test_ratio: 0.1
+
+# Graph construction
+# NAS-Bench-201 has fixed 4-node topology with operations on EDGES (not nodes)
+# Converted to node-attributed graph for GNN processing
+graph:
+  num_nodes: 4
+  num_edges: 6
+  node_features:
+    - position_one_hot  # 4-dim position encoding
+    - aggregated_ops    # 5-dim incoming operation summary
+    - degree            # In/out degree normalized
+    - depth             # DAG depth
+    - reachability      # Connected to output
+
+  # Edge operation encoding (operations are on edges, not nodes)
+  operations:
+    - none
+    - skip_connect
+    - nor_conv_1x1
+    - nor_conv_3x3
+    - avg_pool_3x3
+
+# Target
+target:
+  metric: accuracy
+  normalize: true  # Z-score normalize targets
+
+# Caching
+cache:
+  enabled: true
+  root: data/processed/nasbench201

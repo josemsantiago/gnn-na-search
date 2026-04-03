@@ -35,6 +35,8 @@ from torch_geometric.loader import DataLoader
 from tqdm import tqdm
 from scipy import stats
 
+from gnn_nas.utils.device import get_device
+
 logger = logging.getLogger(__name__)
 
 
@@ -172,8 +174,8 @@ class MCDropoutUncertainty:
 
         # For single prediction
         if mean.size == 1:
-            mean = float(mean)
-            std = float(std)
+            mean = float(mean.item() if hasattr(mean, "item") else mean)
+            std = float(std.item() if hasattr(std, "item") else std)
 
             # Confidence based on inverse of normalized std
             confidence = 1.0 / (1.0 + std)
@@ -320,8 +322,8 @@ class DeepEnsembleUncertainty:
 
         # For single prediction
         if mean.size == 1:
-            mean = float(mean)
-            epistemic = float(epistemic)
+            mean = float(mean.item() if hasattr(mean, "item") else mean)
+            epistemic = float(epistemic.item() if hasattr(epistemic, "item") else epistemic)
 
             confidence = 1.0 / (1.0 + epistemic)
             lower = mean - 1.96 * epistemic
@@ -366,7 +368,7 @@ class DeepEnsembleUncertainty:
             DeepEnsembleUncertainty instance
         """
         if device is None:
-            device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+            device = get_device('auto')
 
         models = []
         for path in checkpoint_paths:

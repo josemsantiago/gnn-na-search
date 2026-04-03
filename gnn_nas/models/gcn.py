@@ -11,10 +11,10 @@ Reference: Kipf & Welling, "Semi-Supervised Classification with Graph
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch_geometric.nn import GCNConv, global_mean_pool, global_add_pool, global_max_pool
-from torch_geometric.data import Data, Batch
+from torch_geometric.nn import GCNConv
+from torch_geometric.data import Data
 
-from gnn_nas.models.base import BaseGNNPredictor, MLPHead, GlobalAttentionPooling
+from gnn_nas.models.base import BaseGNNPredictor, MLPHead
 
 
 class GCNPredictor(BaseGNNPredictor):
@@ -55,12 +55,14 @@ class GCNPredictor(BaseGNNPredictor):
             attention_dim: Attention dimension for global pooling
             output_hidden_dims: Hidden dimensions for output MLP
         """
-        super().__init__(input_dim, hidden_dim, output_dim, num_layers, dropout)
+        super().__init__(
+            input_dim, hidden_dim, output_dim, num_layers, dropout,
+            pooling=pooling, attention_dim=attention_dim,
+        )
 
         self.improved = improved
         self.add_self_loops = add_self_loops
         self.normalize = normalize
-        self.pooling_method = pooling
 
         if output_hidden_dims is None:
             output_hidden_dims = [256, 128, 64]
@@ -90,17 +92,8 @@ class GCNPredictor(BaseGNNPredictor):
             self.gcn_convs.append(gcn_conv)
             self.batch_norms.append(nn.BatchNorm1d(hidden_dim))
 
-        # Pooling layer
-        if pooling == 'attention':
-            self.pool = GlobalAttentionPooling(hidden_dim, attention_dim)
-        elif pooling == 'mean':
-            self.pool = global_mean_pool
-        elif pooling == 'sum' or pooling == 'add':
-            self.pool = global_add_pool
-        elif pooling == 'max':
-            self.pool = global_max_pool
-        else:
-            raise ValueError(f"Unknown pooling method: {pooling}")
+        # Pooling layer (uses base class infrastructure)
+        self._init_pooling(hidden_dim)
 
         # Output MLP
         self.output_mlp = MLPHead(
@@ -153,33 +146,6 @@ class GCNPredictor(BaseGNNPredictor):
         Returns:
             Predicted performance values
         """
-        # Encode nodes
         node_embeddings = self.encode(data)
-
-        # Pool to graph-level representation
-        if self.pooling_method == 'attention':
-            batch = data.batch if isinstance(data, Batch) else None
-            graph_embedding = self.pool(node_embeddings, batch)
-        else:
-            batch = data.batch if isinstance(data, Batch) else \
-                    torch.zeros(data.num_nodes, dtype=torch.long, device=data.x.device)
-            graph_embedding = self.pool(node_embeddings, batch)
-
-        # Output MLP
-        output = self.output_mlp(graph_embedding)
-
-        return output
-
-    def get_embeddings(self, data: Data) -> torch.Tensor:
-        """Get graph-level embeddings."""
-        node_embeddings = self.encode(data)
-
-        if self.pooling_method == 'attention':
-            batch = data.batch if isinstance(data, Batch) else None
-            graph_embedding = self.pool(node_embeddings, batch)
-        else:
-            batch = data.batch if isinstance(data, Batch) else \
-                    torch.zeros(data.num_nodes, dtype=torch.long, device=data.x.device)
-            graph_embedding = self.pool(node_embeddings, batch)
-
-        return graph_embedding
+        graph_embedding = self._pool_graph(node_embeddings, data)
+        return self.output_mlp(graph_embedding)

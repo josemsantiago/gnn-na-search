@@ -324,13 +324,15 @@ class MLPHead(nn.Module):
             raise ValueError(f"Unknown activation: {activation}")
 
         # Build layers
+        # Uses LayerNorm instead of BatchNorm1d to support batch_size=1
+        # (common in graph-level prediction after pooling)
         layers = []
         prev_dim = input_dim
 
         for hidden_dim in hidden_dims:
             layers.append(nn.Linear(prev_dim, hidden_dim))
             if use_batch_norm:
-                layers.append(nn.BatchNorm1d(hidden_dim))
+                layers.append(nn.LayerNorm(hidden_dim))
             layers.append(act_fn())
             layers.append(nn.Dropout(dropout))
             prev_dim = hidden_dim
@@ -350,17 +352,21 @@ class GlobalAttentionPooling(nn.Module):
     Global attention pooling for graph-level representation.
 
     Computes attention weights for each node and performs weighted sum.
+    Uses scatter_softmax for correct per-graph normalization in batched data.
     """
 
-    def __init__(self, hidden_dim: int, attention_dim: int = 64):
+    def __init__(self, hidden_dim: int, attention_dim: Optional[int] = None):
         """
         Initialize attention pooling.
 
         Args:
             hidden_dim: Dimension of node embeddings
-            attention_dim: Dimension of attention mechanism
+            attention_dim: Dimension of attention mechanism (defaults to hidden_dim // 2)
         """
         super().__init__()
+
+        if attention_dim is None:
+            attention_dim = hidden_dim // 2
 
         self.attention = nn.Sequential(
             nn.Linear(hidden_dim, attention_dim),
@@ -374,24 +380,23 @@ class GlobalAttentionPooling(nn.Module):
 
         Args:
             x: Node embeddings (num_nodes x hidden_dim)
-            batch: Batch assignment vector (num_nodes,)
+            batch: Batch assignment vector (num_nodes,). If None, assumes single graph.
 
         Returns:
             Graph embeddings (num_graphs x hidden_dim)
         """
-        # Compute attention weights
-        weights = self.attention(x)  # (num_nodes, 1)
+        from torch_geometric.utils import softmax as scatter_softmax
+
+        # Compute attention scores
+        attn_scores = self.attention(x).squeeze(-1)  # (num_nodes,)
 
         if batch is None:
-            # Single graph
-            weights = torch.softmax(weights, dim=0)
-            return torch.sum(weights * x, dim=0, keepdim=True)
+            # Single graph — standard softmax
+            attn_weights = torch.softmax(attn_scores, dim=0)
+            weighted_x = attn_weights.unsqueeze(-1) * x
+            return weighted_x.sum(dim=0, keepdim=True)
         else:
-            # Multiple graphs in batch
-            from torch_geometric.utils import softmax
-            weights = softmax(weights.squeeze(-1), batch)  # (num_nodes,)
-
-            # Weighted sum per graph
-            from torch_geometric.nn import global_add_pool
-            weighted_x = weights.unsqueeze(-1) * x
+            # Batched graphs — per-graph softmax via scatter
+            attn_weights = scatter_softmax(attn_scores, batch)
+            weighted_x = attn_weights.unsqueeze(-1) * x
             return global_add_pool(weighted_x, batch)

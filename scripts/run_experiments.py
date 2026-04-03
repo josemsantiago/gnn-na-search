@@ -1,681 +1,3091 @@
 #!/usr/bin/env python3
 """
-Comprehensive Experiment Runner for GNN-NAS
+FORGE -- Comprehensive Experiment Runner.
 
-Runs multiple trials of training and evaluation experiments with statistical analysis.
-Generates publication-quality results suitable for academic papers.
+Runs ALL experiments for the FORGE (Factorized Operation-aware Regime-adaptive Graph Encoding) paper
+and produces ALL publication materials (LaTeX tables, PDF/PNG figures, JSON
+raw results, statistical tests).
+
+Experiments
+-----------
+1. NAS-Bench-101 Main Comparison
+   Models: AFOIPredictor (FORGE+VN), FOIPredictor (FOI v1), GATESPredictor, GIN, GAT, GCN, RF
+   Training sizes: GATES protocol fractions of the 381K pool
+   50 seeds per (model, size) pair
+
+2. NAS-Bench-101 Ablation
+   10 ablation variants isolating each FORGE component
+   Training size: 0.5% (~1906 architectures)
+
+3. NAS-Bench-201 Cross-Dataset
+   AFOI_VN, AFOI, FOI, GATES, GIN, RF on CIFAR-10, CIFAR-100, ImageNet-16-120
+   Training sizes: [50, 100, 200, 500]
+
+4. Ensemble
+   Ensembles of 1, 3, 5, 10 FORGE (AFOI+VN) models
+
+Usage
+-----
+    python scripts/run_experiments.py --experiment nb101    # Experiment 1
+    python scripts/run_experiments.py --experiment ablation # Experiment 2
+    python scripts/run_experiments.py --experiment nb201    # Experiment 3
+    python scripts/run_experiments.py --experiment ensemble # Experiment 4
+    python scripts/run_experiments.py --experiment all      # All experiments
+    python scripts/run_experiments.py --experiment all --quick  # Quick validation
 
 Author: Jose Santiago Echevarria
 """
 
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import logging
 import os
 import sys
-import json
 import time
-from pathlib import Path
-from typing import Dict, List, Tuple, Any
+from collections import defaultdict
 from datetime import datetime
-import warnings
-warnings.filterwarnings('ignore')
-
-# Add project root to path
-project_root = Path(__file__).parent.parent
-sys.path.insert(0, str(project_root))
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
 import torch.nn as nn
+from scipy.stats import kendalltau, spearmanr
+from torch.optim import Adam
+from torch.optim.lr_scheduler import CosineAnnealingLR
+from torch_geometric.data import Data, Batch
 from torch_geometric.loader import DataLoader
-from scipy.stats import spearmanr, kendalltau, pearsonr
-import matplotlib.pyplot as plt
-import matplotlib
-matplotlib.use('Agg')  # Non-interactive backend
+from torch_geometric.nn import global_mean_pool
 
-from gnn_nas.data.graph_converter import architecture_to_graph
-from gnn_nas.models import GINPredictor, GATPredictor, GCNPredictor
+# ---------------------------------------------------------------------------
+# Project imports
+# ---------------------------------------------------------------------------
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from gnn_nas.models.foi_predictor import FOIPredictor
+from gnn_nas.models.afoi_predictor import AFOIPredictor
+from gnn_nas.models.afoi_layer import GateMode
+from gnn_nas.models.gates_reimpl import GATESPredictor
+from gnn_nas.models.virtual_node import add_virtual_node
+from gnn_nas.models.gin import GINPredictor
+from gnn_nas.models.gat import GATPredictor
+from gnn_nas.models.gcn import GCNPredictor
+from gnn_nas.evaluation.baselines import (
+    RandomForestBaseline,
+    XGBoostBaseline,
+    MLPBaseline,
+)
+from gnn_nas.evaluation.statistics import (
+    bootstrap_ci,
+    wilcoxon_test,
+    bonferroni_correct,
+    format_mean_ci,
+    format_mean_std,
+)
+from gnn_nas.evaluation.figures import (
+    plot_sample_efficiency,
+    plot_prediction_scatter,
+    _save_figure,
+)
 from gnn_nas.training.metrics import compute_metrics
-from gnn_nas.search import ArchitecturePredictor, RandomSearch, EvolutionarySearch
-
-
-class ExperimentRunner:
-    """Run comprehensive experiments with statistical rigor."""
-
-    def __init__(
-        self,
-        output_dir: str = "experiments/publication_results",
-        num_trials: int = 5,
-        device: str = 'cpu'
-    ):
-        self.output_dir = Path(output_dir)
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.num_trials = num_trials
-        self.device = device
-        self.results = {}
-
-    def generate_synthetic_dataset(
-        self,
-        num_samples: int = 2000,
-        seed: int = 42
-    ) -> List[Tuple[np.ndarray, List[str], float]]:
-        """Generate synthetic NAS-Bench-101-like dataset."""
-        np.random.seed(seed)
-
-        operations = [
-            'input', 'conv1x1-bn-relu', 'conv3x3-bn-relu',
-            'maxpool3x3', 'output'
-        ]
-
-        dataset = []
-        for _ in range(num_samples):
-            num_nodes = np.random.randint(4, 8)
-
-            # Generate DAG adjacency
-            adj = np.zeros((num_nodes, num_nodes), dtype=np.int32)
-            for i in range(num_nodes - 1):
-                num_connections = np.random.randint(1, min(3, num_nodes - i))
-                targets = np.random.choice(
-                    range(i + 1, num_nodes),
-                    size=num_connections,
-                    replace=False
-                )
-                adj[i, targets] = 1
-
-            # Assign operations
-            ops = ['input']
-            for _ in range(num_nodes - 2):
-                ops.append(np.random.choice(operations[1:4]))
-            ops.append('output')
-
-            # Compute synthetic performance
-            score = 0.5
-            score += min(num_nodes / 10.0, 0.15)
-            score += adj.sum() / (num_nodes * (num_nodes - 1) / 2) * 0.1
-            score += ops.count('conv3x3-bn-relu') * 0.05
-            score += ops.count('conv1x1-bn-relu') * 0.03
-            score -= ops.count('maxpool3x3') * 0.02
-            score += np.random.normal(0, 0.05)
-            score = np.clip(score, 0.3, 0.98)
-
-            dataset.append((adj, ops, float(score)))
-
-        return dataset
-
-    def prepare_data(
-        self,
-        dataset: List,
-        train_ratio: float = 0.7,
-        val_ratio: float = 0.15,
-        seed: int = 42
-    ):
-        """Prepare train/val/test splits."""
-        np.random.seed(seed)
-
-        # Convert to graphs
-        graphs = []
-        for adj, ops, perf in dataset:
-            try:
-                graph = architecture_to_graph(adj, ops, target=perf)
-                graphs.append(graph)
-            except:
-                continue
-
-        # Split
-        indices = np.random.permutation(len(graphs))
-        train_size = int(train_ratio * len(graphs))
-        val_size = int(val_ratio * len(graphs))
-
-        train_graphs = [graphs[i] for i in indices[:train_size]]
-        val_graphs = [graphs[i] for i in indices[train_size:train_size+val_size]]
-        test_graphs = [graphs[i] for i in indices[train_size+val_size:]]
-
-        return train_graphs, val_graphs, test_graphs
-
-    def train_model(
-        self,
-        model: nn.Module,
-        train_loader: DataLoader,
-        val_loader: DataLoader,
-        num_epochs: int = 100,
-        lr: float = 0.001,
-        patience: int = 15
-    ) -> Dict:
-        """Train model with early stopping."""
-        model = model.to(self.device)
-        optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=1e-5)
-        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-            optimizer, mode='min', factor=0.5, patience=5
-        )
-        criterion = nn.MSELoss()
-
-        history = {'train_loss': [], 'val_loss': [], 'val_spearman': []}
-        best_val_loss = float('inf')
-        best_state = None
-        patience_counter = 0
-
-        for epoch in range(num_epochs):
-            # Training
-            model.train()
-            train_losses = []
-            for batch in train_loader:
-                batch = batch.to(self.device)
-                optimizer.zero_grad()
-                output = model(batch)
-                loss = criterion(output, batch.y)
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                optimizer.step()
-                train_losses.append(loss.item())
-
-            # Validation
-            model.eval()
-            val_losses = []
-            val_preds, val_targets = [], []
-            with torch.no_grad():
-                for batch in val_loader:
-                    batch = batch.to(self.device)
-                    output = model(batch)
-                    loss = criterion(output, batch.y)
-                    val_losses.append(loss.item())
-                    val_preds.extend(output.cpu().numpy().flatten())
-                    val_targets.extend(batch.y.cpu().numpy().flatten())
-
-            train_loss = np.mean(train_losses)
-            val_loss = np.mean(val_losses)
-            val_spearman, _ = spearmanr(val_preds, val_targets)
-
-            history['train_loss'].append(train_loss)
-            history['val_loss'].append(val_loss)
-            history['val_spearman'].append(val_spearman)
-
-            scheduler.step(val_loss)
-
-            if val_loss < best_val_loss:
-                best_val_loss = val_loss
-                best_state = model.state_dict().copy()
-                patience_counter = 0
-            else:
-                patience_counter += 1
-                if patience_counter >= patience:
-                    break
-
-        # Restore best model
-        if best_state is not None:
-            model.load_state_dict(best_state)
-
-        return history
-
-    def evaluate_model(
-        self,
-        model: nn.Module,
-        test_loader: DataLoader
-    ) -> Dict[str, float]:
-        """Evaluate model on test set."""
-        model.eval()
-        model = model.to(self.device)
-
-        all_preds, all_targets = [], []
-        with torch.no_grad():
-            for batch in test_loader:
-                batch = batch.to(self.device)
-                output = model(batch)
-                all_preds.extend(output.cpu().numpy().flatten())
-                all_targets.extend(batch.y.cpu().numpy().flatten())
-
-        all_preds = np.array(all_preds)
-        all_targets = np.array(all_targets)
-
-        return compute_metrics(all_preds, all_targets)
-
-    def run_model_comparison(self):
-        """Run multi-trial comparison of GNN architectures."""
-        print("="*80)
-        print("EXPERIMENT 1: GNN Architecture Comparison")
-        print("="*80)
-
-        models_to_test = {
-            'GIN': GINPredictor,
-            'GAT': GATPredictor,
-            'GCN': GCNPredictor
-        }
-
-        all_results = {name: [] for name in models_to_test}
-
-        for trial in range(self.num_trials):
-            print(f"\n--- Trial {trial + 1}/{self.num_trials} ---")
-
-            # Generate data with different seed per trial
-            dataset = self.generate_synthetic_dataset(
-                num_samples=2000,
-                seed=42 + trial
-            )
-            train_graphs, val_graphs, test_graphs = self.prepare_data(
-                dataset,
-                seed=42 + trial
-            )
-
-            train_loader = DataLoader(train_graphs, batch_size=64, shuffle=True)
-            val_loader = DataLoader(val_graphs, batch_size=64)
-            test_loader = DataLoader(test_graphs, batch_size=64)
-
-            input_dim = train_graphs[0].x.shape[1]
-
-            for model_name, ModelClass in models_to_test.items():
-                print(f"  Training {model_name}...", end=" ")
-
-                torch.manual_seed(42 + trial)
-                model = ModelClass(
-                    input_dim=input_dim,
-                    hidden_dim=128,
-                    num_layers=5,
-                    dropout=0.1
-                )
-
-                start_time = time.time()
-                history = self.train_model(
-                    model, train_loader, val_loader,
-                    num_epochs=100, lr=0.001
-                )
-                train_time = time.time() - start_time
-
-                metrics = self.evaluate_model(model, test_loader)
-                metrics['train_time'] = train_time
-                metrics['epochs'] = len(history['train_loss'])
-
-                all_results[model_name].append(metrics)
-                print(f"Spearman={metrics['spearman']:.4f}")
-
-        # Compute statistics
-        self.results['model_comparison'] = {}
-        for model_name, trials in all_results.items():
-            metrics_keys = trials[0].keys()
-            self.results['model_comparison'][model_name] = {}
-
-            for key in metrics_keys:
-                values = [t[key] for t in trials]
-                self.results['model_comparison'][model_name][key] = {
-                    'mean': float(np.mean(values)),
-                    'std': float(np.std(values)),
-                    'min': float(np.min(values)),
-                    'max': float(np.max(values)),
-                    'values': [float(v) for v in values]
-                }
-
-        return self.results['model_comparison']
-
-    def run_search_comparison(self, model_checkpoint: str = None):
-        """Compare search algorithms."""
-        print("\n" + "="*80)
-        print("EXPERIMENT 2: Search Algorithm Comparison")
-        print("="*80)
-
-        # Use a trained model or create one
-        if model_checkpoint and Path(model_checkpoint).exists():
-            checkpoint = torch.load(model_checkpoint, map_location=self.device, weights_only=False)
-            model_config = checkpoint['model_config']
-            model = GINPredictor(**{
-                k: v for k, v in model_config.items()
-                if k not in ['model_type', 'num_parameters']
-            })
-            model.load_state_dict(checkpoint['model_state_dict'])
-            model.eval()
-            print("Loaded pre-trained model")
-        else:
-            print("Training a new model for search experiments...")
-            dataset = self.generate_synthetic_dataset(num_samples=2000, seed=42)
-            train_graphs, val_graphs, _ = self.prepare_data(dataset, seed=42)
-
-            train_loader = DataLoader(train_graphs, batch_size=64, shuffle=True)
-            val_loader = DataLoader(val_graphs, batch_size=64)
-
-            model = GINPredictor(
-                input_dim=train_graphs[0].x.shape[1],
-                hidden_dim=128,
-                num_layers=5,
-                dropout=0.1
-            )
-            self.train_model(model, train_loader, val_loader)
-
-        predictor = ArchitecturePredictor(model, device=self.device)
-
-        search_results = {
-            'random': [],
-            'evolutionary': []
-        }
-
-        for trial in range(self.num_trials):
-            print(f"\n--- Trial {trial + 1}/{self.num_trials} ---")
-            seed = 42 + trial
-
-            # Random Search
-            print("  Running Random Search...", end=" ")
-            random_search = RandomSearch(
-                predictor=predictor,
-                num_samples=200,
-                seed=seed
-            )
-            predictor.clear_cache()
-            start_time = time.time()
-            _, _, best_fitness, history = random_search.search()
-            search_time = time.time() - start_time
-
-            search_results['random'].append({
-                'best_fitness': float(best_fitness),
-                'num_evaluations': len(history['all_fitness']),
-                'time': search_time
-            })
-            print(f"Best={best_fitness:.4f}")
-
-            # Evolutionary Search
-            print("  Running Evolutionary Search...", end=" ")
-            evo_search = EvolutionarySearch(
-                predictor=predictor,
-                population_size=30,
-                num_generations=30,
-                mutation_rate=0.3,
-                crossover_rate=0.7,
-                seed=seed
-            )
-            predictor.clear_cache()
-            start_time = time.time()
-            _, _, best_fitness, history = evo_search.search()
-            search_time = time.time() - start_time
-
-            search_results['evolutionary'].append({
-                'best_fitness': float(best_fitness),
-                'num_evaluations': history.get('total_evaluations', 0),
-                'time': search_time
-            })
-            print(f"Best={best_fitness:.4f}")
-
-        # Compute statistics
-        self.results['search_comparison'] = {}
-        for method, trials in search_results.items():
-            self.results['search_comparison'][method] = {}
-            for key in trials[0].keys():
-                values = [t[key] for t in trials]
-                self.results['search_comparison'][method][key] = {
-                    'mean': float(np.mean(values)),
-                    'std': float(np.std(values)),
-                    'values': [float(v) for v in values]
-                }
-
-        return self.results['search_comparison']
-
-    def create_visualizations(self):
-        """Create publication-quality visualizations."""
-        print("\n" + "="*80)
-        print("Creating Publication-Quality Visualizations")
-        print("="*80)
-
-        figures_dir = self.output_dir / 'figures'
-        figures_dir.mkdir(exist_ok=True)
-
-        # Set publication style
-        plt.style.use('seaborn-v0_8-whitegrid')
-        plt.rcParams.update({
-            'font.size': 12,
-            'axes.labelsize': 14,
-            'axes.titlesize': 14,
-            'xtick.labelsize': 12,
-            'ytick.labelsize': 12,
-            'legend.fontsize': 11,
-            'figure.figsize': (8, 6),
-            'figure.dpi': 150,
-            'savefig.dpi': 300,
-            'savefig.bbox': 'tight'
-        })
-
-        # Figure 1: Model Comparison Bar Chart
-        if 'model_comparison' in self.results:
-            fig, axes = plt.subplots(1, 2, figsize=(12, 5))
-
-            models = list(self.results['model_comparison'].keys())
-            x = np.arange(len(models))
-            width = 0.6
-
-            # Spearman correlation
-            ax = axes[0]
-            means = [self.results['model_comparison'][m]['spearman']['mean'] for m in models]
-            stds = [self.results['model_comparison'][m]['spearman']['std'] for m in models]
-            bars = ax.bar(x, means, width, yerr=stds, capsize=5,
-                         color=['#2ecc71', '#3498db', '#e74c3c'], alpha=0.8)
-            ax.set_ylabel('Spearman Correlation (ρ)')
-            ax.set_title('(a) Ranking Correlation by Model')
-            ax.set_xticks(x)
-            ax.set_xticklabels(models)
-            ax.set_ylim(0, 1)
-            ax.axhline(y=0.9, color='gray', linestyle='--', alpha=0.5, label='Target (0.9)')
-            ax.legend()
-
-            # Training time
-            ax = axes[1]
-            means = [self.results['model_comparison'][m]['train_time']['mean'] for m in models]
-            stds = [self.results['model_comparison'][m]['train_time']['std'] for m in models]
-            bars = ax.bar(x, means, width, yerr=stds, capsize=5,
-                         color=['#2ecc71', '#3498db', '#e74c3c'], alpha=0.8)
-            ax.set_ylabel('Training Time (seconds)')
-            ax.set_title('(b) Training Efficiency')
-            ax.set_xticks(x)
-            ax.set_xticklabels(models)
-
-            plt.tight_layout()
-            plt.savefig(figures_dir / 'model_comparison.png')
-            plt.savefig(figures_dir / 'model_comparison.pdf')
-            plt.close()
-            print(f"  Saved model_comparison.png/pdf")
-
-        # Figure 2: Search Algorithm Comparison
-        if 'search_comparison' in self.results:
-            fig, axes = plt.subplots(1, 2, figsize=(12, 5))
-
-            methods = list(self.results['search_comparison'].keys())
-            x = np.arange(len(methods))
-            width = 0.5
-
-            # Best fitness
-            ax = axes[0]
-            means = [self.results['search_comparison'][m]['best_fitness']['mean'] for m in methods]
-            stds = [self.results['search_comparison'][m]['best_fitness']['std'] for m in methods]
-            bars = ax.bar(x, means, width, yerr=stds, capsize=5,
-                         color=['#9b59b6', '#f39c12'], alpha=0.8)
-            ax.set_ylabel('Best Predicted Fitness')
-            ax.set_title('(a) Search Performance')
-            ax.set_xticks(x)
-            ax.set_xticklabels(['Random', 'Evolutionary'])
-
-            # Number of evaluations
-            ax = axes[1]
-            means = [self.results['search_comparison'][m]['num_evaluations']['mean'] for m in methods]
-            stds = [self.results['search_comparison'][m]['num_evaluations']['std'] for m in methods]
-            bars = ax.bar(x, means, width, yerr=stds, capsize=5,
-                         color=['#9b59b6', '#f39c12'], alpha=0.8)
-            ax.set_ylabel('Number of Evaluations')
-            ax.set_title('(b) Search Efficiency')
-            ax.set_xticks(x)
-            ax.set_xticklabels(['Random', 'Evolutionary'])
-
-            plt.tight_layout()
-            plt.savefig(figures_dir / 'search_comparison.png')
-            plt.savefig(figures_dir / 'search_comparison.pdf')
-            plt.close()
-            print(f"  Saved search_comparison.png/pdf")
-
-        # Figure 3: Metrics Summary Table (as image)
-        if 'model_comparison' in self.results:
-            fig, ax = plt.subplots(figsize=(10, 4))
-            ax.axis('off')
-
-            # Prepare table data
-            columns = ['Model', 'Spearman ρ', 'Kendall τ', 'MSE', 'R²', 'Time (s)']
-            rows = []
-            for model in self.results['model_comparison']:
-                m = self.results['model_comparison'][model]
-                rows.append([
-                    model,
-                    f"{m['spearman']['mean']:.4f} ± {m['spearman']['std']:.4f}",
-                    f"{m['kendall_tau']['mean']:.4f} ± {m['kendall_tau']['std']:.4f}",
-                    f"{m['mse']['mean']:.6f} ± {m['mse']['std']:.6f}",
-                    f"{m['r2']['mean']:.4f} ± {m['r2']['std']:.4f}",
-                    f"{m['train_time']['mean']:.1f} ± {m['train_time']['std']:.1f}"
-                ])
-
-            table = ax.table(
-                cellText=rows,
-                colLabels=columns,
-                loc='center',
-                cellLoc='center'
-            )
-            table.auto_set_font_size(False)
-            table.set_fontsize(11)
-            table.scale(1.2, 1.8)
-
-            # Style header
-            for i in range(len(columns)):
-                table[(0, i)].set_facecolor('#34495e')
-                table[(0, i)].set_text_props(color='white', weight='bold')
-
-            plt.title('Model Performance Summary (Mean ± Std over 5 trials)',
-                     fontsize=14, fontweight='bold', pad=20)
-            plt.savefig(figures_dir / 'results_table.png')
-            plt.savefig(figures_dir / 'results_table.pdf')
-            plt.close()
-            print(f"  Saved results_table.png/pdf")
-
-    def save_results(self):
-        """Save all results to JSON."""
-        results_path = self.output_dir / 'experiment_results.json'
-
-        with open(results_path, 'w') as f:
-            json.dump(self.results, f, indent=2)
-
-        print(f"\nResults saved to {results_path}")
-
-        # Also create a markdown summary
-        self.create_markdown_report()
-
-    def create_markdown_report(self):
-        """Create markdown report."""
-        report_path = self.output_dir / 'EXPERIMENT_REPORT.md'
-
-        lines = [
-            "# GNN-NAS Experiment Report",
-            f"\nGenerated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-            f"\nNumber of trials: {self.num_trials}",
-            "",
-            "## 1. Model Architecture Comparison",
-            "",
-        ]
-
-        if 'model_comparison' in self.results:
-            lines.append("### Performance Metrics (Mean ± Std)")
-            lines.append("")
-            lines.append("| Model | Spearman ρ | Kendall τ | MSE | R² |")
-            lines.append("|-------|-----------|-----------|-----|-----|")
-
-            for model in self.results['model_comparison']:
-                m = self.results['model_comparison'][model]
-                lines.append(
-                    f"| {model} | "
-                    f"{m['spearman']['mean']:.4f} ± {m['spearman']['std']:.4f} | "
-                    f"{m['kendall_tau']['mean']:.4f} ± {m['kendall_tau']['std']:.4f} | "
-                    f"{m['mse']['mean']:.6f} | "
-                    f"{m['r2']['mean']:.4f} |"
-                )
-
-            lines.append("")
-
-            # Find best model
-            best_model = max(
-                self.results['model_comparison'].keys(),
-                key=lambda k: self.results['model_comparison'][k]['spearman']['mean']
-            )
-            lines.append(f"**Best Model**: {best_model}")
-            lines.append("")
-
-        if 'search_comparison' in self.results:
-            lines.append("## 2. Search Algorithm Comparison")
-            lines.append("")
-            lines.append("| Method | Best Fitness | Evaluations | Time (s) |")
-            lines.append("|--------|--------------|-------------|----------|")
-
-            for method in self.results['search_comparison']:
-                m = self.results['search_comparison'][method]
-                lines.append(
-                    f"| {method.capitalize()} | "
-                    f"{m['best_fitness']['mean']:.4f} ± {m['best_fitness']['std']:.4f} | "
-                    f"{m['num_evaluations']['mean']:.0f} ± {m['num_evaluations']['std']:.0f} | "
-                    f"{m['time']['mean']:.2f} |"
-                )
-
-            lines.append("")
-
-        lines.extend([
-            "## 3. Figures",
-            "",
-            "- `figures/model_comparison.png` - GNN architecture comparison",
-            "- `figures/search_comparison.png` - Search algorithm comparison",
-            "- `figures/results_table.png` - Summary results table",
-            "",
-            "## 4. Reproducibility",
-            "",
-            "All experiments use fixed random seeds (42 + trial_number) for reproducibility.",
-            "To replicate these results:",
-            "",
-            "```bash",
-            "python scripts/run_experiments.py --num_trials 5",
-            "```",
-            ""
-        ])
-
-        with open(report_path, 'w') as f:
-            f.write('\n'.join(lines))
-
-        print(f"Report saved to {report_path}")
-
-
-def main():
-    import argparse
-
-    parser = argparse.ArgumentParser(description='Run GNN-NAS experiments')
-    parser.add_argument('--num_trials', type=int, default=5,
-                       help='Number of trials per experiment')
-    parser.add_argument('--output_dir', type=str,
-                       default='experiments/publication_results',
-                       help='Output directory')
-    parser.add_argument('--checkpoint', type=str, default=None,
-                       help='Model checkpoint for search experiments')
-    parser.add_argument('--skip_training', action='store_true',
-                       help='Skip model training experiments')
-    parser.add_argument('--skip_search', action='store_true',
-                       help='Skip search experiments')
-
-    args = parser.parse_args()
-
-    print("="*80)
-    print("GNN-NAS Comprehensive Experiment Suite")
-    print("="*80)
-    print(f"Device: {'cuda' if torch.cuda.is_available() else 'cpu'}")
-    print(f"Number of trials: {args.num_trials}")
-    print("="*80)
-
-    runner = ExperimentRunner(
-        output_dir=args.output_dir,
-        num_trials=args.num_trials
+from gnn_nas.training.losses import HingeRankingLoss
+from gnn_nas.utils.device import get_device, set_seed, detect_hardware, print_hardware_summary, get_dataloader_kwargs
+from gnn_nas.data.graph_converter import ArchitectureGraph
+
+# Models that require virtual node preprocessing (input_dim=6, num_ops=6)
+VN_MODELS = {"AFOI_VN", "GATES_VN"}
+
+# Cache hardware profile (detected once, reused)
+_CACHED_HW = None
+def _get_hw():
+    global _CACHED_HW
+    if _CACHED_HW is None:
+        _CACHED_HW = detect_hardware()
+    return _CACHED_HW
+
+# ---------------------------------------------------------------------------
+# Logging setup
+# ---------------------------------------------------------------------------
+LOG_FORMAT = "%(asctime)s | %(levelname)-7s | %(message)s"
+DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def setup_logging(log_dir: str, experiment_name: str) -> logging.Logger:
+    """Configure logging to both file and stdout."""
+    os.makedirs(log_dir, exist_ok=True)
+    log_file = os.path.join(log_dir, f"{experiment_name}.log")
+
+    logger = logging.getLogger("forge_experiments")
+    logger.setLevel(logging.INFO)
+    logger.handlers.clear()
+
+    fh = logging.FileHandler(log_file, mode="a")
+    fh.setLevel(logging.INFO)
+    fh.setFormatter(logging.Formatter(LOG_FORMAT, datefmt=DATE_FORMAT))
+    logger.addHandler(fh)
+
+    ch = logging.StreamHandler(sys.stdout)
+    ch.setLevel(logging.INFO)
+    ch.setFormatter(logging.Formatter(LOG_FORMAT, datefmt=DATE_FORMAT))
+    logger.addHandler(ch)
+
+    return logger
+
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+NB101_POOL_SIZE = 381_108  # Total unique architectures in NAS-Bench-101
+NB101_TEST_FRACTION = 0.10  # Fixed 10% holdout
+
+# GATES protocol training sizes as fractions of the pool
+GATES_FRACTIONS = [0.0005, 0.001, 0.005, 0.01, 0.05, 0.10]
+GATES_LABELS = ["0.05%", "0.1%", "0.5%", "1%", "5%", "10%"]
+
+NB201_TRAIN_SIZES = [50, 100, 200, 500]
+NB201_DATASETS = ["cifar10", "cifar100", "ImageNet16-120"]
+
+DEFAULT_SEEDS = 50
+QUICK_SEEDS = 2
+QUICK_FRACTIONS = [0.005, 0.01]  # 0.5% and 1% only
+QUICK_NB201_SIZES = [50, 200]
+
+# Training hyper-parameters — unified protocol
+# Full-batch, fixed epochs, Adam + cosine annealing: matches the community
+# standard from NASLib (White et al., NeurIPS 2021) and most NAS predictors.
+# No early stopping, no validation split — all N samples train.
+# Cosine annealing provides implicit regularization, applied uniformly to all models.
+MAX_EPOCHS = 100
+LR = 0.001
+WEIGHT_DECAY = 0.0  # no weight decay for unified protocol
+
+
+# ===================================================================
+# Data loading
+# ===================================================================
+
+def load_nb101_graphs(
+    cache_path: str = "data/processed/nb101_graphs.pt",
+    tfrecord_path: str = "data/raw/nb101/nasbench_only108.tfrecord",
+    logger: Optional[logging.Logger] = None,
+) -> List[Data]:
+    """
+    Load NAS-Bench-101 architectures as PyG Data objects.
+
+    Uses a cached .pt file if available; otherwise reads the official
+    tfrecord and converts all architectures to graphs (takes ~5 min).
+
+    Each graph has:
+        - x: [num_nodes, 11] node features (one-hot ops + structural)
+        - edge_index: [2, num_edges]
+        - y: [1] validation accuracy at 108 epochs (averaged over 3 runs)
+
+    Args:
+        cache_path: Where to save/load the processed graph list.
+        tfrecord_path: Path to nasbench_only108.tfrecord.
+        logger: Optional logger instance.
+
+    Returns:
+        List of PyG Data objects, one per unique architecture.
+    """
+    log = logger or logging.getLogger(__name__)
+
+    if os.path.exists(cache_path):
+        log.info(f"Loading cached NB101 graphs from {cache_path}")
+        graphs = torch.load(cache_path, weights_only=False)
+        log.info(f"Loaded {len(graphs)} graphs from cache")
+        return graphs
+
+    log.info(f"Building NB101 graphs from {tfrecord_path} (this takes a few minutes)...")
+    from gnn_nas.data.nasbench_official_reader import NASBenchOfficial
+
+    nasbench = NASBenchOfficial(tfrecord_path)
+    graphs = []
+    for i, module_hash in enumerate(nasbench.hash_iterator()):
+        fixed, computed = nasbench.get_metrics_from_hash(module_hash)
+        adj = fixed["module_adjacency"]
+        ops = fixed["module_operations"]
+
+        # Average validation accuracy over 3 runs at 108 epochs
+        runs = computed.get(108, [])
+        if not runs:
+            continue
+        val_acc = float(np.mean([r["final_validation_accuracy"] for r in runs]))
+
+        try:
+            arch = ArchitectureGraph(adj, ops)
+            g = arch.to_pyg_data(target=val_acc)
+            graphs.append(g)
+        except Exception:
+            continue
+
+        if (i + 1) % 50000 == 0:
+            log.info(f"  Converted {i + 1} architectures...")
+
+    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    torch.save(graphs, cache_path)
+    log.info(f"Saved {len(graphs)} graphs to {cache_path}")
+    return graphs
+
+
+def load_nb201_graphs(
+    dataset_name: str,
+    cache_dir: str = "data/processed",
+    nats_path: str = "data/raw/nb201/NATS-tss-v1_0-3ffb9-simple.tar",
+    logger: Optional[logging.Logger] = None,
+) -> List[Data]:
+    """
+    Load NAS-Bench-201 architectures as PyG Data objects for a given dataset.
+
+    NAS-Bench-201 has a fixed cell topology with 6 edges (ops on edges).
+    We place ops on 8 nodes (4 cell nodes + 4 intermediate operation nodes)
+    and connect them, following standard practice.
+
+    Args:
+        dataset_name: One of 'cifar10', 'cifar100', 'ImageNet16-120'.
+        cache_dir: Directory for cached graphs.
+        nats_path: Path to the NATS-Bench archive.
+        logger: Optional logger instance.
+
+    Returns:
+        List of PyG Data objects.
+    """
+    log = logger or logging.getLogger(__name__)
+    cache_path = os.path.join(cache_dir, f"nb201_{dataset_name}_graphs.pt")
+
+    if os.path.exists(cache_path):
+        log.info(f"Loading cached NB201 ({dataset_name}) graphs from {cache_path}")
+        graphs = torch.load(cache_path, weights_only=False)
+        log.info(f"Loaded {len(graphs)} graphs from cache")
+        return graphs
+
+    log.info(f"Building NB201 ({dataset_name}) graphs from NATS-Bench...")
+    from nats_bench import create as nats_create
+
+    api = nats_create(nats_path, "tss", fast_mode=False, verbose=False)
+
+    # NAS-Bench-201 operation vocabulary
+    NB201_OPS = [
+        "none",
+        "skip_connect",
+        "nor_conv_1x1",
+        "nor_conv_3x3",
+        "avg_pool_3x3",
+    ]
+
+    graphs = []
+    n_archs = len(api)
+    for idx in range(n_archs):
+        try:
+            arch_str = api.arch(idx)
+            # Parse architecture string: |op~0|+|op~0|op~1|+|op~0|op~1|op~2|
+            # This gives 6 edges (ops) between 4 intermediate nodes
+            ops_on_edges = _parse_nb201_arch_str(arch_str)
+
+            # Build graph: 4 cell nodes + ops on edges encoded as nodes
+            g = _nb201_to_pyg(ops_on_edges, NB201_OPS)
+
+            # Get test accuracy at 200 epochs (standard NB-201 evaluation)
+            # For cifar10, use 'cifar10-valid' split to get proper val/test
+            api_dataset = f"{dataset_name}-valid" if dataset_name == "cifar10" else dataset_name
+            info = api.get_more_info(idx, api_dataset, hp="200", is_random=False)
+            # Use test accuracy as ground truth (standard practice)
+            acc = info.get("test-accuracy", info.get("valid-accuracy", 0.0))
+            val_acc = acc / 100.0  # Normalize to [0, 1]
+
+            g.y = torch.tensor([val_acc], dtype=torch.float32)
+            graphs.append(g)
+        except Exception:
+            continue
+
+        if (idx + 1) % 3000 == 0:
+            log.info(f"  Converted {idx + 1}/{n_archs} architectures...")
+
+    os.makedirs(cache_dir, exist_ok=True)
+    torch.save(graphs, cache_path)
+    log.info(f"Saved {len(graphs)} NB201 ({dataset_name}) graphs to {cache_path}")
+    return graphs
+
+
+def _parse_nb201_arch_str(arch_str: str) -> List[str]:
+    """Parse NAS-Bench-201 architecture string into a list of 6 operation names."""
+    # Format: |op~0|+|op~0|op~1|+|op~0|op~1|op~2|
+    ops = []
+    for part in arch_str.split("+"):
+        for seg in part.split("|"):
+            seg = seg.strip()
+            if "~" in seg:
+                op_name = seg.split("~")[0]
+                ops.append(op_name)
+    return ops
+
+
+def _nb201_to_pyg(ops_on_edges: List[str], op_vocab: List[str]) -> Data:
+    """
+    Convert NAS-Bench-201 cell into a PyG graph.
+
+    We use 4 cell nodes and encode each edge's operation as a one-hot
+    attribute on the source node (since NB201 has a fixed DAG topology).
+    For simplicity, we create 4 nodes with features derived from incoming
+    operation types.
+
+    The resulting graph has 4 nodes and 6 directed edges.
+    Node features: [num_ops] dimension one-hot averaged over incident ops.
+    """
+    n_ops = len(op_vocab)
+
+    # 4 cell nodes: 0=input, 1, 2, 3=output
+    # Edges: (0->1), (0->2), (1->2), (0->3), (1->3), (2->3)
+    edge_pairs = [(0, 1), (0, 2), (1, 2), (0, 3), (1, 3), (2, 3)]
+    assert len(ops_on_edges) == 6
+
+    src_list, dst_list = [], []
+    for s, d in edge_pairs:
+        src_list.append(s)
+        dst_list.append(d)
+    edge_index = torch.tensor([src_list, dst_list], dtype=torch.long)
+
+    # Node features: one-hot of most common incoming operation
+    # For node 0 (input), use a dedicated encoding
+    node_feats = torch.zeros(4, n_ops, dtype=torch.float32)
+    node_feats[0, 1] = 1.0  # Input node -> encode as skip_connect
+
+    # For nodes 1, 2, 3: average one-hot of incoming operation types
+    incoming_ops = defaultdict(list)
+    for (s, d), op_name in zip(edge_pairs, ops_on_edges):
+        incoming_ops[d].append(op_name)
+
+    for node_id in [1, 2, 3]:
+        for op_name in incoming_ops[node_id]:
+            if op_name in op_vocab:
+                node_feats[node_id, op_vocab.index(op_name)] += 1.0
+        total = node_feats[node_id].sum()
+        if total > 0:
+            node_feats[node_id] /= total
+
+    return Data(x=node_feats, edge_index=edge_index, num_nodes=4)
+
+
+# ===================================================================
+# Data splitting
+# ===================================================================
+
+def split_data(
+    graphs: List[Data],
+    train_size: int,
+    seed: int,
+    test_fraction: float = 0.10,
+) -> Tuple[List[Data], List[Data]]:
+    """
+    Split graphs into train / test sets.
+
+    The test set is a fixed 10% holdout determined by `seed=0` for
+    reproducibility across all seeds. The training set of size `train_size`
+    is randomly drawn from the remaining pool using the given `seed`.
+
+    No validation split — all N training samples are used for training.
+    This matches the standard NAS predictor protocol (Ning et al., 2020)
+    where models train for a fixed number of epochs without early stopping.
+
+    Args:
+        graphs: Full list of PyG Data objects.
+        train_size: Number of training samples.
+        test_fraction: Fraction reserved for testing (fixed split).
+        seed: Random seed for train sampling.
+
+    Returns:
+        (train_graphs, test_graphs)
+    """
+    n = len(graphs)
+
+    # Fixed test split (always seed=0 for consistency)
+    rng_test = np.random.RandomState(0)
+    indices = np.arange(n)
+    rng_test.shuffle(indices)
+
+    n_test = int(n * test_fraction)
+    test_indices = sorted(indices[:n_test].tolist())
+    pool_indices = indices[n_test:].tolist()
+
+    # From pool, draw train (all N samples, no val carve-out)
+    rng = np.random.RandomState(seed)
+    rng.shuffle(pool_indices)
+
+    actual_train_size = min(train_size, len(pool_indices))
+    train_indices = pool_indices[:actual_train_size]
+
+    train_graphs = [graphs[i] for i in train_indices]
+    test_graphs = [graphs[i] for i in test_indices]
+
+    return train_graphs, test_graphs
+
+
+# ===================================================================
+# Training utilities
+# ===================================================================
+
+def make_op_only(graphs: List[Data], num_ops: int = 5) -> List[Data]:
+    """Restrict node features to the first `num_ops` dimensions (op-only encoding)."""
+    out = []
+    for g in graphs:
+        g2 = g.clone()
+        g2.x = g2.x[:, :num_ops]
+        out.append(g2)
+    return out
+
+
+def z_normalize_targets(
+    train_graphs: List[Data],
+    test_graphs: List[Data],
+) -> Tuple[List[Data], List[Data], float, float]:
+    """
+    Z-score normalize targets using training set statistics.
+
+    Returns the modified graph lists and (mean, std) for de-normalization.
+    """
+    ys = np.array([g.y.item() for g in train_graphs])
+    mu, sigma = float(ys.mean()), float(ys.std())
+    if sigma < 1e-12:
+        sigma = 1.0
+
+    def _normalize(graphs: List[Data]) -> List[Data]:
+        out = []
+        for g in graphs:
+            g2 = g.clone()
+            g2.y = (g2.y - mu) / sigma
+            out.append(g2)
+        return out
+
+    return _normalize(train_graphs), _normalize(test_graphs), mu, sigma
+
+
+def extract_targets(graphs: List[Data]) -> np.ndarray:
+    """Extract target values from a list of graphs."""
+    return np.array([g.y.item() for g in graphs], dtype=np.float64)
+
+
+def train_gnn_model(
+    model: nn.Module,
+    train_graphs: List[Data],
+    device: torch.device,
+    loss_fn: nn.Module,
+    max_epochs: int = MAX_EPOCHS,
+    lr: float = LR,
+    weight_decay: float = WEIGHT_DECAY,
+) -> nn.Module:
+    """
+    Train a GNN model with fixed-epoch full-batch protocol.
+
+    Unified protocol for fair comparison across all models:
+    - Full-batch training (all N samples per gradient step)
+    - Fixed number of epochs (no early stopping)
+    - Adam optimizer with cosine annealing LR
+    - No validation split — all N samples used for training
+
+    This matches the community standard from NASLib (White et al.,
+    NeurIPS 2021) and most NAS predictor papers. Cosine annealing
+    provides implicit regularization and is applied uniformly to all
+    models — no architecture is advantaged.
+
+    Args:
+        model: PyTorch model (any predictor with standard forward interface).
+        train_graphs: Training PyG Data objects (already normalized).
+        device: Torch device.
+        loss_fn: Loss function (HingeRankingLoss or MSELoss).
+        max_epochs: Training epochs (default: 100).
+        lr: Initial learning rate (default: 0.001).
+        weight_decay: Adam weight decay (default: 0.0).
+
+    Returns:
+        The trained model after max_epochs.
+    """
+    hw = _get_hw()
+    dl_kwargs = {
+        'num_workers': hw.optimal_workers,
+        'pin_memory': hw.pin_memory,
+        'persistent_workers': hw.optimal_workers > 0,
+    }
+
+    # Full-batch training: ALL training samples in one gradient step.
+    # Standard for NAS predictors where N is small (100-50K).
+    # At 10% of NB-101 (~42K graphs), each graph is ~28KB, so full batch
+    # fits in ~1.2GB — well within any GPU/MPS memory.
+    train_loader = DataLoader(
+        train_graphs, batch_size=len(train_graphs), shuffle=True, **dl_kwargs,
     )
 
-    if not args.skip_training:
-        runner.run_model_comparison()
+    model = model.to(device)
+    optimizer = Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
+    scheduler = CosineAnnealingLR(optimizer, T_max=max_epochs)
 
-    if not args.skip_search:
-        runner.run_search_comparison(args.checkpoint)
+    for epoch in range(1, max_epochs + 1):
+        model.train()
+        for batch in train_loader:
+            batch = batch.to(device)
+            optimizer.zero_grad()
+            preds = model(batch).squeeze(-1)
+            targets = batch.y.squeeze(-1)
+            loss = loss_fn(preds, targets)
+            if hasattr(model, 'get_adaptive_regularization'):
+                loss = loss + model.get_adaptive_regularization()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            if hasattr(model, 'update_loss_signal'):
+                model.update_loss_signal(loss.item())
+        scheduler.step()
 
-    runner.create_visualizations()
-    runner.save_results()
-
-    print("\n" + "="*80)
-    print("All experiments completed successfully!")
-    print("="*80)
+    model.eval()
+    return model
 
 
-if __name__ == '__main__':
+def evaluate_gnn_model(
+    model: nn.Module,
+    test_graphs: List[Data],
+    device: torch.device,
+    mu: float,
+    sigma: float,
+) -> Dict[str, float]:
+    """
+    Evaluate a trained GNN model on the test set.
+
+    De-normalizes predictions before computing metrics on the original scale.
+
+    Returns:
+        Dictionary of evaluation metrics.
+    """
+    hw = _get_hw()
+    dl_kwargs = {
+        'num_workers': hw.optimal_workers,
+        'pin_memory': hw.pin_memory,
+        'persistent_workers': hw.optimal_workers > 0,
+    }
+    loader = DataLoader(test_graphs, batch_size=hw.optimal_batch_size, shuffle=False, **dl_kwargs)
+    model.eval()
+    all_preds, all_targets = [], []
+
+    with torch.no_grad():
+        for batch in loader:
+            batch = batch.to(device)
+            preds = model(batch).squeeze(-1)
+            all_preds.append(preds.cpu().numpy())
+            all_targets.append(batch.y.squeeze(-1).cpu().numpy())
+
+    preds = np.concatenate(all_preds) * sigma + mu
+    targets = np.concatenate(all_targets) * sigma + mu
+
+    return compute_metrics(preds, targets)
+
+
+def evaluate_baseline_model(
+    baseline,
+    train_graphs: List[Data],
+    train_targets: np.ndarray,
+    test_graphs: List[Data],
+    test_targets: np.ndarray,
+) -> Dict[str, float]:
+    """Fit and evaluate a sklearn baseline (RF, XGBoost, MLP)."""
+    return baseline.fit_and_evaluate(
+        train_graphs, train_targets, test_graphs, test_targets
+    )
+
+
+# ===================================================================
+# Model factories
+# ===================================================================
+
+def create_gnn_model(
+    model_name: str, input_dim: int, device: torch.device,
+    has_io_nodes: bool = True,
+) -> nn.Module:
+    """
+    Instantiate a GNN model by name.
+
+    Args:
+        model_name: Model identifier (e.g., "AFOI_VN", "GATES", "GIN").
+        input_dim: Node feature dimension (equals num node types for op-only).
+        device: Torch device.
+        has_io_nodes: Whether the benchmark has distinguished input/output nodes.
+                      True for NB-101, False for NB-201/TransNAS/NB-301.
+    """
+    num_ops = input_dim  # op-only features: input_dim == num_ops
+
+    if model_name == "AFOI_VN":
+        return AFOIPredictor(
+            input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+            num_layers=5, num_ops=num_ops, dropout=0.1,
+            gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+        )
+    elif model_name == "AFOI":
+        return AFOIPredictor(
+            input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+            num_layers=5, num_ops=num_ops, dropout=0.1,
+            gate_mode=GateMode.INTERPOLATED, conceptor_C=10.0,
+        )
+    elif model_name == "AFOI_scalar":
+        return AFOIPredictor(
+            input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+            num_layers=5, num_ops=num_ops, dropout=0.1,
+            gate_mode=GateMode.SCALAR, conceptor_C=10.0,
+        )
+    elif model_name in ("GATES", "GATES_VN"):
+        # Official GATES: dual embedding for NB-101, unified for other benchmarks
+        is_vn = model_name == "GATES_VN"
+        if has_io_nodes:
+            # NB-101 always has exactly 3 real ops: conv1x1, conv3x3, maxpool.
+            return GATESPredictor(
+                input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
+                num_layers=4, has_io_nodes=True, num_real_ops=3,
+                has_vn=is_vn, node_embed_dim=48, hid_dim=96, dropout=0.1,
+            )
+        else:
+            # NB-201/TransNAS/NB-301: all node types are operations
+            return GATESPredictor(
+                input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
+                num_layers=4, has_io_nodes=False, dropout=0.1,
+            )
+    elif model_name == "FOI":
+        return FOIPredictor(
+            input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+            num_layers=5, num_ops=num_ops, dropout=0.1,
+        )
+    elif model_name == "GIN":
+        return GINPredictor(
+            input_dim=input_dim, hidden_dim=128, num_layers=5, dropout=0.1,
+        )
+    elif model_name == "GAT":
+        return GATPredictor(
+            input_dim=input_dim, hidden_dim=128, num_layers=4, dropout=0.1,
+        )
+    elif model_name == "GCN":
+        return GCNPredictor(
+            input_dim=input_dim, hidden_dim=128, num_layers=4, dropout=0.1,
+        )
+    else:
+        raise ValueError(f"Unknown GNN model: {model_name}")
+
+
+def create_baseline(model_name: str, seed: int):
+    """Instantiate a sklearn baseline by name."""
+    if model_name == "RF":
+        return RandomForestBaseline(n_estimators=100, random_state=seed)
+    elif model_name == "XGBoost":
+        return XGBoostBaseline(n_estimators=200, random_state=seed)
+    elif model_name == "MLP_BL":
+        return MLPBaseline(random_state=seed)
+    else:
+        raise ValueError(f"Unknown baseline: {model_name}")
+
+
+# ===================================================================
+# Result I/O and resume
+# ===================================================================
+
+def load_results(path: str) -> Dict:
+    """Load JSON results from disk, returning empty dict if not found."""
+    if os.path.exists(path):
+        with open(path, "r") as f:
+            return json.load(f)
+    return {}
+
+
+def save_results(results: Dict, path: str) -> None:
+    """Save results dict to JSON with pretty printing."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(results, f, indent=2, default=_json_default)
+
+
+def _json_default(obj):
+    """JSON serializer for numpy types."""
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating,)):
+        return float(obj)
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
+
+
+def result_key(model: str, size: Any, seed: int) -> str:
+    """Create a unique key for a single run result."""
+    return f"{model}__size{size}__seed{seed}"
+
+
+def is_done(results: Dict, key: str) -> bool:
+    """Check whether a result key already exists AND succeeded (for resume).
+
+    An entry with an 'error' field is treated as not-done so it is retried
+    on the next run. Only entries with a 'metrics' key (or a numeric value)
+    are considered successfully completed.
+    """
+    if key not in results:
+        return False
+    v = results[key]
+    if isinstance(v, dict):
+        return 'error' not in v and 'metrics' in v
+    # Legacy: some results stored as plain numeric values
+    return v is not None
+
+
+# ===================================================================
+# Experiment 1: NAS-Bench-101 Main Comparison
+# ===================================================================
+
+def run_nb101_experiment(
+    output_dir: str,
+    seeds: int = DEFAULT_SEEDS,
+    fractions: Optional[List[float]] = None,
+    quick: bool = False,
+    logger: Optional[logging.Logger] = None,
+) -> Dict:
+    """
+    Run the NAS-Bench-101 main comparison experiment.
+
+    Compares FOIPredictor and AFOIPredictor against GIN, GAT, GCN, RF, XGBoost, and MLP
+    baselines across GATES protocol training sizes with multiple seeds.
+
+    Args:
+        output_dir: Directory for saving results and figures.
+        seeds: Number of random seeds per configuration.
+        fractions: List of training fractions (overrides default GATES protocol).
+        quick: If True, use 2 seeds and 2 training sizes.
+        logger: Logger instance.
+
+    Returns:
+        Dictionary of all results.
+    """
+    log = logger or logging.getLogger(__name__)
+    log.info("=" * 70)
+    log.info("EXPERIMENT 1: NAS-Bench-101 Main Comparison")
+    log.info("=" * 70)
+
+    device = get_device("auto")
+    results_path = os.path.join(output_dir, "results_nb101.json")
+    results = load_results(results_path)
+
+    if fractions is None:
+        fractions = QUICK_FRACTIONS if quick else GATES_FRACTIONS
+    n_seeds = QUICK_SEEDS if quick else seeds
+
+    # Load data
+    graphs = load_nb101_graphs(logger=log)
+    n_pool = len(graphs)
+    log.info(f"NB101 pool size: {n_pool}")
+
+    # Evolutionary comparison: each model is a design decision
+    # External baselines
+    gnn_models = [
+        "GATES",   # SOTA reimplemented for fair comparison
+        "GATES_VN",       # GATES + virtual node
+        "GIN",            # Standard GNN baseline
+        "GAT",            # Attention-based baseline
+        "GCN",            # Spectral baseline
+        # Our evolution (each builds on previous)
+        "FOI",            # v1: bidirectional + pair gate (FOIPredictor, non-adaptive)
+        "AFOI_scalar",    # v2a: base+residual decomposition, scalar only
+        "AFOI",           # v2b: base+residual + pair (interpolated)
+        "AFOI_VN",        # v3: AFOI + virtual node (full framework)
+    ]
+    baseline_models = ["RF"]
+    all_models = gnn_models + baseline_models
+
+    total_runs = len(all_models) * len(fractions) * n_seeds
+    completed = 0
+    skipped = 0
+
+    for frac in fractions:
+        train_size = max(10, int(n_pool * frac))
+        log.info(f"\n--- Training fraction: {frac*100:.2f}% (N={train_size}) ---")
+
+        for model_name in all_models:
+            for seed in range(n_seeds):
+                key = result_key(model_name, train_size, seed)
+                if is_done(results, key):
+                    skipped += 1
+                    completed += 1
+                    continue
+
+                set_seed(seed)
+                train_g, test_g = split_data(graphs, train_size, seed)
+
+                try:
+                    t_start = time.time()
+                    n_params = 0
+
+                    if model_name in gnn_models:
+                        # Op-only features for GNNs
+                        train_op = make_op_only(train_g)
+                        test_op = make_op_only(test_g)
+
+                        # VN models need virtual node added
+                        if model_name in VN_MODELS:
+                            train_op = add_virtual_node(train_op)
+                            test_op = add_virtual_node(test_op)
+
+                        # Z-normalize
+                        train_n, test_n, mu, sigma = z_normalize_targets(
+                            train_op, test_op
+                        )
+
+                        input_dim = train_n[0].x.shape[1]
+                        model = create_gnn_model(model_name, input_dim, device)
+                        n_params = sum(p.numel() for p in model.parameters())
+
+                        # Set n_train for adaptive models
+                        if hasattr(model, 'set_n_train'):
+                            model.set_n_train(train_size)
+
+                        loss_fn = HingeRankingLoss(margin=0.1)
+                        model = train_gnn_model(
+                            model, train_n, device, loss_fn,
+                        )
+                        metrics = evaluate_gnn_model(model, test_n, device, mu, sigma)
+
+                        del model
+                        torch.cuda.empty_cache() if torch.cuda.is_available() else None
+
+                    else:
+                        # Baseline: use original (un-normalized) targets
+                        train_targets = extract_targets(train_g)
+                        test_targets = extract_targets(test_g)
+
+                        baseline = create_baseline(model_name, seed)
+                        metrics = evaluate_baseline_model(
+                            baseline, train_g, train_targets, test_g, test_targets
+                        )
+
+                    wall_clock = time.time() - t_start
+
+                    results[key] = {
+                        "model": model_name,
+                        "train_size": train_size,
+                        "fraction": frac,
+                        "seed": seed,
+                        "metrics": {k: float(v) for k, v in metrics.items()},
+                        "wall_clock_seconds": round(wall_clock, 2),
+                        "n_params": n_params,
+                    }
+                    completed += 1
+
+                except Exception as e:
+                    log.warning(f"FAILED {key}: {e}")
+                    results[key] = {
+                        "model": model_name,
+                        "train_size": train_size,
+                        "fraction": frac,
+                        "seed": seed,
+                        "error": str(e),
+                    }
+                    completed += 1
+
+                # Incremental save every 10 runs
+                if completed % 10 == 0:
+                    save_results(results, results_path)
+                    pct = completed / total_runs * 100
+                    log.info(
+                        f"  Progress: {completed}/{total_runs} ({pct:.1f}%) "
+                        f"[{skipped} resumed]  |  {model_name} size={train_size} seed={seed}"
+                    )
+
+    save_results(results, results_path)
+    log.info(f"NB101 experiment complete. {completed} runs ({skipped} resumed).")
+    return results
+
+
+# ===================================================================
+# Experiment 2: Ablation Study
+# ===================================================================
+
+def run_ablation_experiment(
+    output_dir: str,
+    seeds: int = DEFAULT_SEEDS,
+    quick: bool = False,
+    logger: Optional[logging.Logger] = None,
+) -> Dict:
+    """
+    Run the NAS-Bench-101 ablation study.
+
+    Ablation variants:
+        1. Full FOIPredictor (FOI v1, op-only, bidir, hinge) -- default
+        2. No bidirectional (forward only)
+        3. Full features (11d instead of 5d op-only)
+        4. MSE loss instead of hinge
+        5. GIN baseline (no FOI)
+
+    Training size fixed at 0.5% (~1906 architectures).
+
+    Args:
+        output_dir: Directory for saving results.
+        seeds: Number of random seeds.
+        quick: If True, use 2 seeds only.
+        logger: Logger instance.
+
+    Returns:
+        Dictionary of ablation results.
+    """
+    log = logger or logging.getLogger(__name__)
+    log.info("=" * 70)
+    log.info("EXPERIMENT 2: Ablation Study")
+    log.info("=" * 70)
+
+    device = get_device("auto")
+    results_path = os.path.join(output_dir, "results_ablation.json")
+    results = load_results(results_path)
+
+    n_seeds = QUICK_SEEDS if quick else seeds
+    graphs = load_nb101_graphs(logger=log)
+    n_pool = len(graphs)
+    train_size = max(10, int(n_pool * 0.005))  # 0.5%
+
+    variants = [
+        "forge_full",     # AFOI_VN: full FORGE framework (our best)
+        "no_vn",          # AFOI without virtual node
+        "no_pair",        # AFOI_scalar: base gate only (no pair residual)
+        "no_bidir",       # AFOI forward-only (no reverse direction)
+        "no_net2net",     # AFOI with random init (not zero-init residual)
+        "no_adapt",       # FOI with fixed pair gate (FOIPredictor, no adaptive gate)
+        "full_features",  # AFOI with 11d features instead of 5d op-only
+        "mse_loss",       # AFOI with MSE loss instead of hinge
+        "gin_baseline",   # GIN: no operation gating at all
+        "gates_baseline", # GATES: post-agg dest-only gating
+    ]
+
+    log.info(f"Ablation training size: {train_size} (0.5% of {n_pool})")
+
+    total_runs = len(variants) * n_seeds
+    completed = 0
+    skipped = 0
+
+    for variant in variants:
+        for seed in range(n_seeds):
+            key = result_key(variant, train_size, seed)
+            if is_done(results, key):
+                skipped += 1
+                completed += 1
+                continue
+
+            set_seed(seed)
+            train_g, test_g = split_data(graphs, train_size, seed)
+
+            try:
+                use_op_only = variant != "full_features"
+                use_hinge = variant != "mse_loss"
+                use_vn = variant == "forge_full"
+
+                # Prepare data
+                if use_op_only:
+                    train_g2 = make_op_only(train_g)
+                    test_g2 = make_op_only(test_g)
+                else:
+                    train_g2 = [g.clone() for g in train_g]
+                    test_g2 = [g.clone() for g in test_g]
+
+                if use_vn:
+                    train_g2 = add_virtual_node(train_g2)
+                    test_g2 = add_virtual_node(test_g2)
+
+                input_dim = train_g2[0].x.shape[1]
+                num_ops = input_dim
+
+                train_n, test_n, mu, sigma = z_normalize_targets(
+                    train_g2, test_g2
+                )
+
+                # Create model based on variant
+                if variant == "forge_full":
+                    model = AFOIPredictor(
+                        input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+                        num_layers=5, num_ops=num_ops, dropout=0.1,
+                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+                    )
+                elif variant == "no_vn":
+                    model = AFOIPredictor(
+                        input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+                        num_layers=5, num_ops=num_ops, dropout=0.1,
+                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+                    )
+                elif variant == "no_pair":
+                    model = AFOIPredictor(
+                        input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+                        num_layers=5, num_ops=num_ops, dropout=0.1,
+                        gate_mode=GateMode.SCALAR,
+                    )
+                elif variant == "no_bidir":
+                    # Forward-only AFOI: monkey-patch forward to skip reverse
+                    model = AFOIPredictor(
+                        input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+                        num_layers=5, num_ops=num_ops, dropout=0.1,
+                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+                    )
+                    _orig_forward = model.forward
+                    def _fwd_only(data, _m=model):
+                        x = data.x
+                        edge_index = data.edge_index
+                        batch = data.batch if hasattr(data, 'batch') and data.batch is not None else \
+                                torch.zeros(x.size(0), dtype=torch.long, device=x.device)
+                        op_indices = _m._extract_op_indices(x)
+                        fwd = _m._encode_direction(x, edge_index, _m.fwd_layers, op_indices)
+                        fwd_g = global_mean_pool(fwd, batch)
+                        # Duplicate fwd as both inputs to MLP (same dim as bidir concat)
+                        return _m.mlp(torch.cat([fwd_g, fwd_g], dim=-1))
+                    model.forward = _fwd_only
+                elif variant == "no_net2net":
+                    model = AFOIPredictor(
+                        input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+                        num_layers=5, num_ops=num_ops, dropout=0.1,
+                        gate_mode=GateMode.INTERPOLATED, conceptor_C=10.0,
+                    )
+                    # Randomize the pair residual init (break Net2Net)
+                    for layer in list(model.fwd_layers) + list(model.rev_layers):
+                        if hasattr(layer, 'pair_gate_mlp'):
+                            nn.init.xavier_normal_(layer.pair_gate_mlp[-2].weight)
+                elif variant == "no_adapt":
+                    model = FOIPredictor(
+                        input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+                        num_layers=5, num_ops=num_ops, dropout=0.1,
+                    )
+                elif variant == "gin_baseline":
+                    model = GINPredictor(
+                        input_dim=input_dim, hidden_dim=128, num_layers=5, dropout=0.1,
+                    )
+                elif variant == "gates_baseline":
+                    # Ablation is NB-101 only: always 3 real ops
+                    model = GATESPredictor(
+                        input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
+                        num_layers=4, has_io_nodes=True,
+                        num_real_ops=3, node_embed_dim=48,
+                        hid_dim=96, dropout=0.1,
+                    )
+                elif variant in ("full_features", "mse_loss"):
+                    # num_ops is always 5 for NB-101 (the number of op types),
+                    # even when input_dim=11 (full features include structural
+                    # features beyond the op one-hot). The model uses num_ops
+                    # to slice the first 5 dims for op-type identification.
+                    nb101_num_ops = len(ArchitectureGraph.OPERATIONS)  # 5
+                    model = AFOIPredictor(
+                        input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+                        num_layers=5, num_ops=nb101_num_ops, dropout=0.1,
+                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+                    )
+                else:
+                    raise ValueError(f"Unknown ablation variant: {variant}")
+
+                n_params = sum(p.numel() for p in model.parameters())
+                if hasattr(model, 'set_n_train'):
+                    model.set_n_train(train_size)
+
+                t_start = time.time()
+                loss_fn = HingeRankingLoss(margin=0.1) if use_hinge else nn.MSELoss()
+
+                model = train_gnn_model(model, train_n, device, loss_fn)
+                metrics = evaluate_gnn_model(model, test_n, device, mu, sigma)
+                wall_clock = time.time() - t_start
+
+                results[key] = {
+                    "variant": variant,
+                    "train_size": train_size,
+                    "seed": seed,
+                    "metrics": {k: float(v) for k, v in metrics.items()},
+                    "wall_clock_seconds": round(wall_clock, 2),
+                    "n_params": n_params,
+                }
+                del model
+                torch.cuda.empty_cache() if torch.cuda.is_available() else None
+
+            except Exception as e:
+                log.warning(f"FAILED {key}: {e}")
+                results[key] = {
+                    "variant": variant,
+                    "train_size": train_size,
+                    "seed": seed,
+                    "error": str(e),
+                }
+
+            completed += 1
+            if completed % 5 == 0:
+                save_results(results, results_path)
+                log.info(
+                    f"  Ablation progress: {completed}/{total_runs} "
+                    f"[{skipped} resumed]  |  {variant} seed={seed}"
+                )
+
+    save_results(results, results_path)
+    log.info(f"Ablation experiment complete. {completed} runs ({skipped} resumed).")
+
+    # --- "Less is More" multi-size feature comparison ---
+    # Tests whether op-only features outperform full features across data regimes.
+    # Runs FORGE with op-only (5d) vs full features (11d) at multiple training sizes.
+    log.info("\n--- Less-is-More: feature ablation across training sizes ---")
+    lim_fractions = [0.001, 0.005, 0.01, 0.05]  # 0.1%, 0.5%, 1%, 5%
+    lim_seeds = QUICK_SEEDS if quick else min(seeds, 20)
+    nb101_num_ops = len(ArchitectureGraph.OPERATIONS)  # 5
+
+    for frac in lim_fractions:
+        lim_train_size = max(10, int(n_pool * frac))
+        for feat_mode in ("op_only", "full_features"):
+            for seed in range(lim_seeds):
+                key = result_key(f"lim_{feat_mode}", lim_train_size, seed)
+                if is_done(results, key):
+                    continue
+
+                set_seed(seed)
+                train_g, test_g = split_data(graphs, lim_train_size, seed)
+
+                try:
+                    if feat_mode == "op_only":
+                        tr = make_op_only(train_g)
+                        te = make_op_only(test_g)
+                        feat_num_ops = nb101_num_ops
+                    else:
+                        tr = [g.clone() for g in train_g]
+                        te = [g.clone() for g in test_g]
+                        feat_num_ops = nb101_num_ops  # ops always in first 5 dims
+
+                    train_n, test_n, mu, sigma = z_normalize_targets(tr, te)
+                    input_dim = train_n[0].x.shape[1]
+
+                    model = AFOIPredictor(
+                        input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+                        num_layers=5, num_ops=feat_num_ops, dropout=0.1,
+                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+                    )
+                    if hasattr(model, 'set_n_train'):
+                        model.set_n_train(lim_train_size)
+
+                    t_start = time.time()
+                    loss_fn = HingeRankingLoss(margin=0.1)
+                    model = train_gnn_model(model, train_n, device, loss_fn)
+                    metrics = evaluate_gnn_model(model, test_n, device, mu, sigma)
+
+                    results[key] = {
+                        "variant": f"lim_{feat_mode}",
+                        "train_size": lim_train_size,
+                        "seed": seed,
+                        "fraction": frac,
+                        "feature_dim": input_dim,
+                        "metrics": {k: float(v) for k, v in metrics.items()},
+                        "wall_clock_seconds": round(time.time() - t_start, 2),
+                        "n_params": sum(p.numel() for p in model.parameters()),
+                    }
+                    del model
+
+                except Exception as e:
+                    log.warning(f"FAILED {key}: {e}")
+                    results[key] = {
+                        "variant": f"lim_{feat_mode}",
+                        "train_size": lim_train_size,
+                        "seed": seed,
+                        "error": str(e),
+                    }
+
+                save_results(results, results_path)
+
+        log.info(f"  Less-is-More: frac={frac*100:.1f}% (N={lim_train_size}) done")
+
+    log.info("Less-is-More feature ablation complete.")
+
+    # --- Conceptor C sensitivity analysis ---
+    # Tests whether C=10 is optimal and how sensitive performance is to C.
+    # Runs FORGE at multiple C values and multiple training sizes on NB-101.
+    log.info("\n--- Conceptor C sensitivity analysis ---")
+    c_values = [1.0, 5.0, 10.0, 20.0, 50.0]
+    c_fractions = [0.001, 0.005, 0.01, 0.05]  # 0.1%, 0.5%, 1%, 5%
+    c_seeds = QUICK_SEEDS if quick else min(seeds, 20)
+
+    for c_val in c_values:
+        for frac in c_fractions:
+            c_train_size = max(10, int(n_pool * frac))
+            for seed in range(c_seeds):
+                key = result_key(f"conceptor_C{c_val:.0f}", c_train_size, seed)
+                if is_done(results, key):
+                    continue
+
+                set_seed(seed)
+                train_g, test_g = split_data(graphs, c_train_size, seed)
+
+                try:
+                    tr = make_op_only(train_g)
+                    te = make_op_only(test_g)
+                    tr = add_virtual_node(tr)
+                    te = add_virtual_node(te)
+                    train_n, test_n, mu, sigma = z_normalize_targets(tr, te)
+                    input_dim = train_n[0].x.shape[1]
+
+                    model = AFOIPredictor(
+                        input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+                        num_layers=5, num_ops=input_dim, dropout=0.1,
+                        gate_mode=GateMode.CONCEPTOR, conceptor_C=c_val,
+                    )
+                    if hasattr(model, 'set_n_train'):
+                        model.set_n_train(c_train_size)
+
+                    t_start = time.time()
+                    loss_fn = HingeRankingLoss(margin=0.1)
+                    model = train_gnn_model(model, train_n, device, loss_fn)
+                    metrics = evaluate_gnn_model(model, test_n, device, mu, sigma)
+
+                    results[key] = {
+                        "variant": f"conceptor_C{c_val:.0f}",
+                        "conceptor_C": c_val,
+                        "train_size": c_train_size,
+                        "fraction": frac,
+                        "seed": seed,
+                        "metrics": {k2: float(v2) for k2, v2 in metrics.items()},
+                        "wall_clock_seconds": round(time.time() - t_start, 2),
+                        "n_params": sum(p.numel() for p in model.parameters()),
+                    }
+                    del model
+
+                except Exception as e:
+                    log.warning(f"FAILED {key}: {e}")
+                    results[key] = {
+                        "variant": f"conceptor_C{c_val:.0f}",
+                        "conceptor_C": c_val,
+                        "train_size": c_train_size,
+                        "seed": seed,
+                        "error": str(e),
+                    }
+
+                save_results(results, results_path)
+
+        log.info(f"  C sensitivity: C={c_val:.0f} done")
+
+    log.info("Conceptor C sensitivity analysis complete.")
+    return results
+
+
+# ===================================================================
+# Experiment 3: NAS-Bench-201 Cross-Dataset
+# ===================================================================
+
+def run_nb201_experiment(
+    output_dir: str,
+    seeds: int = DEFAULT_SEEDS,
+    quick: bool = False,
+    logger: Optional[logging.Logger] = None,
+) -> Dict:
+    """
+    Run the NAS-Bench-201 cross-dataset experiment.
+
+    Models: FOIPredictor, GINPredictor, RF
+    Datasets: CIFAR-10, CIFAR-100, ImageNet-16-120
+    Training sizes: [50, 100, 200, 500]
+
+    Args:
+        output_dir: Directory for saving results.
+        seeds: Number of random seeds.
+        quick: If True, use 2 seeds and 2 training sizes.
+        logger: Logger instance.
+
+    Returns:
+        Dictionary of NB201 results.
+    """
+    log = logger or logging.getLogger(__name__)
+    log.info("=" * 70)
+    log.info("EXPERIMENT 3: NAS-Bench-201 Cross-Dataset")
+    log.info("=" * 70)
+
+    device = get_device("auto")
+    results_path = os.path.join(output_dir, "results_nb201.json")
+    results = load_results(results_path)
+
+    n_seeds = QUICK_SEEDS if quick else seeds
+    train_sizes = QUICK_NB201_SIZES if quick else NB201_TRAIN_SIZES
+
+    gnn_models = ["AFOI_VN", "AFOI", "FOI", "GATES", "GIN"]
+    baseline_models = ["RF"]
+    all_models = gnn_models + baseline_models
+
+    total_runs = len(NB201_DATASETS) * len(all_models) * len(train_sizes) * n_seeds
+    completed = 0
+    skipped = 0
+
+    for ds_name in NB201_DATASETS:
+        log.info(f"\n--- NB201 Dataset: {ds_name} ---")
+        graphs = load_nb201_graphs(ds_name, logger=log)
+        log.info(f"  Loaded {len(graphs)} architectures for {ds_name}")
+
+        for train_size in train_sizes:
+            for model_name in all_models:
+                for seed in range(n_seeds):
+                    key = result_key(f"{model_name}_{ds_name}", train_size, seed)
+                    if is_done(results, key):
+                        skipped += 1
+                        completed += 1
+                        continue
+
+                    set_seed(seed)
+                    train_g, test_g = split_data(
+                        graphs, train_size, seed, test_fraction=0.10,
+                    )
+
+                    try:
+                        if model_name in gnn_models:
+                            # NB201 already has 5-dim op features
+                            tr, te = train_g, test_g
+
+                            # VN models need virtual node added
+                            if model_name in VN_MODELS:
+                                tr = add_virtual_node(tr)
+                                te = add_virtual_node(te)
+
+                            train_n, test_n, mu, sigma = z_normalize_targets(
+                                tr, te
+                            )
+                            input_dim = train_n[0].x.shape[1]
+                            t_start = time.time()
+                            # NB-201: no distinguished input/output nodes
+                            model = create_gnn_model(model_name, input_dim, device, has_io_nodes=False)
+                            n_params = sum(p.numel() for p in model.parameters())
+
+                            if hasattr(model, 'set_n_train'):
+                                model.set_n_train(train_size)
+
+                            loss_fn = HingeRankingLoss(margin=0.1)
+                            model = train_gnn_model(
+                                model, train_n, device, loss_fn,
+                            )
+                            metrics = evaluate_gnn_model(
+                                model, test_n, device, mu, sigma,
+                            )
+                            wall_clock = time.time() - t_start
+                            del model
+                            torch.cuda.empty_cache() if torch.cuda.is_available() else None
+                        else:
+                            t_start = time.time()
+                            n_params = 0
+                            train_targets = extract_targets(train_g)
+                            test_targets = extract_targets(test_g)
+                            baseline = create_baseline(model_name, seed)
+                            metrics = evaluate_baseline_model(
+                                baseline, train_g, train_targets, test_g, test_targets
+                            )
+                            wall_clock = time.time() - t_start
+
+                        results[key] = {
+                            "model": model_name,
+                            "dataset": ds_name,
+                            "train_size": train_size,
+                            "seed": seed,
+                            "metrics": {k: float(v) for k, v in metrics.items()},
+                            "wall_clock_seconds": round(wall_clock, 2),
+                            "n_params": n_params,
+                        }
+
+                    except Exception as e:
+                        log.warning(f"FAILED {key}: {e}")
+                        results[key] = {
+                            "model": model_name,
+                            "dataset": ds_name,
+                            "train_size": train_size,
+                            "seed": seed,
+                            "error": str(e),
+                        }
+
+                    completed += 1
+                    if completed % 10 == 0:
+                        save_results(results, results_path)
+                        log.info(
+                            f"  NB201 progress: {completed}/{total_runs} "
+                            f"[{skipped} resumed]  |  {ds_name}/{model_name} "
+                            f"N={train_size} seed={seed}"
+                        )
+
+    save_results(results, results_path)
+    log.info(f"NB201 experiment complete. {completed} runs ({skipped} resumed).")
+    return results
+
+
+# ===================================================================
+# Experiment 4: Ensemble
+# ===================================================================
+
+def run_ensemble_experiment(
+    output_dir: str,
+    seeds: int = DEFAULT_SEEDS,
+    quick: bool = False,
+    logger: Optional[logging.Logger] = None,
+) -> Dict:
+    """
+    Comparative ensemble + uncertainty quantification experiment.
+
+    Trains individual models of BOTH FORGE+VN and GATES, then evaluates:
+    1. Ensemble KT vs ensemble size (Option B: who benefits more?)
+    2. Prediction uncertainty calibration (Option C: whose confidence is trustworthy?)
+
+    Key questions answered:
+    - Does 1 FORGE model beat 10 GATES models?
+    - Is FORGE's ensemble disagreement correlated with actual prediction error?
+    - Is the adaptive gate's signal-to-noise estimation reflected in prediction reliability?
+
+    Models compared: FORGE+VN (our best) vs GATES (baseline)
+    Training size: 0.5% (~2118 architectures)
+    Seeds: 10 per model (quick: 2)
+    Ensemble sizes: 1, 3, 5, 10
+
+    Args:
+        output_dir: Directory for saving results.
+        seeds: Number of individual model seeds per model type.
+        quick: If True, use 2 seeds only.
+        logger: Logger instance.
+
+    Returns:
+        Dictionary of ensemble and uncertainty results.
+    """
+    log = logger or logging.getLogger(__name__)
+    log.info("=" * 70)
+    log.info("EXPERIMENT 4: Comparative Ensemble + Uncertainty")
+    log.info("=" * 70)
+
+    device = get_device("auto")
+    results_path = os.path.join(output_dir, "results_ensemble.json")
+    results = load_results(results_path)
+
+    n_seeds = QUICK_SEEDS if quick else min(seeds, 10)  # 10 seeds per model
+    graphs = load_nb101_graphs(logger=log)
+    n_pool = len(graphs)
+    train_size = max(10, int(n_pool * 0.005))  # 0.5%
+
+    # Models to compare
+    model_configs = {
+        "FORGE_VN": {
+            "create": lambda dim: AFOIPredictor(
+                input_dim=dim, hidden_dim=96, op_embed_dim=32,
+                num_layers=5, num_ops=dim, dropout=0.1,
+                gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+            ),
+            "use_vn": True,
+        },
+        "GATES": {
+            "create": lambda dim: GATESPredictor(
+                input_dim=dim, hidden_dim=128, op_embed_dim=48,
+                num_layers=4, has_io_nodes=True,
+                num_real_ops=3, node_embed_dim=48,  # NB-101: always 3 real ops
+                hid_dim=96, dropout=0.1,
+            ),
+            "use_vn": False,
+        },
+    }
+
+    # Phase 1: Train individual models and store test predictions
+    for model_name, cfg in model_configs.items():
+        preds_key = f"predictions_{model_name}"
+        if preds_key not in results:
+            results[preds_key] = {}
+
+        log.info(f"\nTraining {n_seeds} {model_name} models (N={train_size})...")
+
+        for seed in range(n_seeds):
+            seed_key = f"seed_{seed}"
+            existing = results[preds_key].get(seed_key)
+            if existing is not None and isinstance(existing, dict) and 'error' not in existing:
+                log.info(f"  {model_name} seed {seed}: already computed (resume)")
+                continue
+
+            set_seed(seed)
+            train_g, test_g = split_data(graphs, train_size, seed)
+
+            train_op = make_op_only(train_g)
+            test_op = make_op_only(test_g)
+
+            if cfg["use_vn"]:
+                train_op = add_virtual_node(train_op)
+                test_op = add_virtual_node(test_op)
+
+            train_n, test_n, mu, sigma = z_normalize_targets(
+                train_op, test_op
+            )
+
+            input_dim = train_n[0].x.shape[1]
+            model = cfg["create"](input_dim)
+            if hasattr(model, 'set_n_train'):
+                model.set_n_train(train_size)
+
+            t_start = time.time()
+            loss_fn = HingeRankingLoss(margin=0.1)
+            model = train_gnn_model(model, train_n, device, loss_fn)
+
+            # Get de-normalized predictions
+            hw = _get_hw()
+            dl_kwargs = get_dataloader_kwargs(hw)
+            loader = DataLoader(test_n, batch_size=hw.optimal_batch_size, shuffle=False, **dl_kwargs)
+            model.eval()
+            preds_list = []
+            with torch.no_grad():
+                for batch in loader:
+                    batch = batch.to(device)
+                    p = model(batch).squeeze(-1)
+                    preds_list.append(p.cpu().numpy())
+            raw_preds = np.concatenate(preds_list) * sigma + mu
+
+            results[preds_key][seed_key] = {
+                "predictions": raw_preds.tolist(),
+                "test_targets": extract_targets(test_g).tolist(),
+                "wall_clock_seconds": round(time.time() - t_start, 2),
+            }
+
+            del model
+            log.info(f"  {model_name} seed {seed}: done ({time.time()-t_start:.0f}s)")
+            save_results(results, results_path)
+
+    # Phase 2: Comparative ensemble evaluation
+    log.info("\nEvaluating ensemble combinations...")
+    ensemble_sizes = [1, 3, 5, 10] if not quick else [1, 2]
+
+    ensemble_comparison = {}
+    for model_name in model_configs:
+        preds_key = f"predictions_{model_name}"
+        model_preds = results.get(preds_key, {})
+
+        for ens_size in ensemble_sizes:
+            if ens_size > n_seeds:
+                continue
+
+            # Average multiple non-overlapping groups
+            ens_metrics_list = []
+            n_groups = n_seeds // ens_size
+
+            for g_idx in range(n_groups):
+                member_seeds = list(range(g_idx * ens_size, (g_idx + 1) * ens_size))
+
+                all_preds = []
+                targets = None
+                for s in member_seeds:
+                    data = model_preds.get(f"seed_{s}")
+                    if data is None:
+                        break
+                    all_preds.append(np.array(data["predictions"]))
+                    if targets is None:
+                        targets = np.array(data["test_targets"])
+
+                if len(all_preds) < ens_size or targets is None:
+                    continue
+
+                # Ensemble mean prediction
+                ens_pred = np.mean(all_preds, axis=0)
+                m = compute_metrics(ens_pred, targets)
+
+                # Uncertainty: ensemble disagreement (std across members)
+                ens_std = np.std(all_preds, axis=0)
+                abs_error = np.abs(ens_pred - targets)
+
+                # Calibration: correlation between uncertainty and error
+                if np.std(ens_std) > 1e-10 and np.std(abs_error) > 1e-10:
+                    from scipy.stats import spearmanr
+                    unc_corr, unc_p = spearmanr(ens_std, abs_error)
+                else:
+                    unc_corr, unc_p = 0.0, 1.0
+
+                ens_metrics_list.append({
+                    **{k: float(v) for k, v in m.items()},
+                    "mean_uncertainty": float(np.mean(ens_std)),
+                    "uncertainty_error_correlation": float(unc_corr),
+                    "uncertainty_error_p_value": float(unc_p),
+                })
+
+            key = f"{model_name}_ensemble_{ens_size}"
+            ensemble_comparison[key] = ens_metrics_list
+
+    results["ensemble_comparison"] = ensemble_comparison
+
+    # Phase 3: Summary
+    log.info("\n--- Ensemble Comparison Summary ---")
+    for model_name in model_configs:
+        log.info(f"  {model_name}:")
+        for ens_size in ensemble_sizes:
+            key = f"{model_name}_ensemble_{ens_size}"
+            metrics_list = ensemble_comparison.get(key, [])
+            if metrics_list:
+                kts = [m["kendall_tau"] for m in metrics_list]
+                corrs = [m["uncertainty_error_correlation"] for m in metrics_list]
+                log.info(
+                    f"    Ensemble {ens_size}: KT={np.mean(kts):.4f} "
+                    f"unc_corr={np.mean(corrs):.3f}"
+                )
+
+    save_results(results, results_path)
+    log.info("Ensemble + uncertainty experiment complete.")
+    return results
+
+
+# ===================================================================
+# Experiment 5: Adaptive Gate Diagnostics
+# ===================================================================
+
+def run_diagnostics_experiment(
+    output_dir: str,
+    seeds: int = DEFAULT_SEEDS,
+    quick: bool = False,
+    logger: Optional[logging.Logger] = None,
+) -> Dict:
+    """
+    Validate the adaptive gate's theoretical properties.
+
+    Produces:
+    1. Conceptor alpha vs N plot (core theory validation)
+    2. Effective complexity vs N (number of active dimensions)
+    3. ~63% variance decomposition (operation vs topology)
+
+    This experiment directly validates Sections 2-3 of FORGE_THEORY.md.
+    """
+    log = logger or logging.getLogger(__name__)
+    log.info("=" * 70)
+    log.info("EXPERIMENT 5: Adaptive Gate Diagnostics")
+    log.info("=" * 70)
+
+    device = get_device("auto")
+    results_path = os.path.join(output_dir, "results_diagnostics.json")
+    results = load_results(results_path)
+
+    n_seeds = QUICK_SEEDS if quick else min(seeds, 10)  # 10 seeds sufficient
+    graphs = load_nb101_graphs(logger=log)
+    n_pool = len(graphs)
+
+    # --- Part 1: Conceptor alpha vs N ---
+    log.info("\n--- Part 1: Conceptor alpha vs training size ---")
+    fracs = QUICK_FRACTIONS if quick else GATES_FRACTIONS
+
+    for frac in fracs:
+        train_size = max(10, int(n_pool * frac))
+
+        for seed in range(n_seeds):
+            key = f"conceptor__size{train_size}__seed{seed}"
+            if key in results:
+                continue
+
+            set_seed(seed)
+            train_g, test_g = split_data(graphs, train_size, seed)
+            train_op = make_op_only(train_g)
+            test_op = make_op_only(test_g)
+
+            # Add VN
+            train_vn = add_virtual_node(train_op)
+            test_vn = add_virtual_node(test_op)
+            train_n, test_n, mu, sigma = z_normalize_targets(
+                train_vn, test_vn
+            )
+
+            model = AFOIPredictor(
+                input_dim=6, hidden_dim=96, op_embed_dim=32,
+                num_layers=5, num_ops=6, dropout=0.1,
+                gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+            ).to(device)
+            model.set_n_train(train_size)
+
+            loss_fn = HingeRankingLoss(margin=0.1)
+            model = train_gnn_model(model, train_n, device, loss_fn)
+            metrics = evaluate_gnn_model(model, test_n, device, mu, sigma)
+
+            # Extract diagnostics
+            diag = model.get_complexity_diagnostics()
+            # Average conceptor across all layers
+            layer_conceptors = []
+            layer_active = []
+            for lname, ldata in diag.get("layers", {}).items():
+                if "mean_conceptor" in ldata:
+                    layer_conceptors.append(ldata["mean_conceptor"])
+                    layer_active.append(ldata.get("active_dims", 0))
+
+            results[key] = {
+                "train_size": train_size,
+                "fraction": frac,
+                "seed": seed,
+                "kendall_tau": float(metrics["kendall_tau"]),
+                "mean_conceptor": float(np.mean(layer_conceptors)) if layer_conceptors else 0,
+                "active_dims": float(np.mean(layer_active)) if layer_active else 0,
+                "total_dims": diag.get("layers", {}).get("fwd_0", {}).get("total_dims", 96),
+            }
+
+            del model
+            save_results(results, results_path)
+
+        log.info(f"  N={train_size}: mean_conceptor={np.mean([r['mean_conceptor'] for k,r in results.items() if r.get('train_size')==train_size]):.4f}")
+
+    # --- Part 2: ~63% Variance Decomposition ---
+    log.info("\n--- Part 2: Operation vs Topology variance decomposition ---")
+    if "variance_decomposition" not in results:
+        log.info("  Computing variance decomposition across topology groups...")
+        # Group architectures by topology (same adjacency, different ops)
+        from collections import defaultdict
+        topo_groups = defaultdict(list)
+
+        for g in graphs[:50000]:  # use first 50K for efficiency
+            # Create topology key from adjacency only
+            adj_key = tuple(g.edge_index[0].tolist()) + tuple(g.edge_index[1].tolist())
+            topo_groups[adj_key].append(g.y.item())
+
+        # Filter groups with enough members
+        valid_groups = {k: v for k, v in topo_groups.items() if len(v) >= 10}
+        log.info(f"  Found {len(valid_groups)} topology groups with 10+ members")
+
+        if valid_groups:
+            # Standard one-way ANOVA decomposition:
+            # SS_total = Σ_i (x_i - x̄)²
+            # SS_within = Σ_g Σ_i (x_gi - x̄_g)²  (due to ops within same topology)
+            # SS_between = Σ_g n_g (x̄_g - x̄)²    (due to topology differences)
+            # SS_total = SS_within + SS_between
+            all_accs = []
+            for group_accs in valid_groups.values():
+                all_accs.extend(group_accs)
+            grand_mean = np.mean(all_accs)
+            n_total = len(all_accs)
+
+            ss_within = 0.0
+            ss_between = 0.0
+            for group_accs in valid_groups.values():
+                group_arr = np.array(group_accs)
+                group_mean = group_arr.mean()
+                n_g = len(group_arr)
+                ss_within += np.sum((group_arr - group_mean) ** 2)
+                ss_between += n_g * (group_mean - grand_mean) ** 2
+
+            ss_total = np.sum((np.array(all_accs) - grand_mean) ** 2)
+
+            # Operation variance ratio = SS_within / SS_total
+            # (within-group variance is due to operation choice, since topology is fixed)
+            op_variance_ratio = ss_within / max(ss_total, 1e-10)
+
+            results["variance_decomposition"] = {
+                "n_groups": len(valid_groups),
+                "n_architectures": n_total,
+                "ss_total": float(ss_total),
+                "ss_within_ops": float(ss_within),
+                "ss_between_topology": float(ss_between),
+                "operation_variance_ratio": float(op_variance_ratio),
+                "topology_variance_ratio": float(1.0 - op_variance_ratio),
+                "sanity_check_ss": float(abs(ss_within + ss_between - ss_total)),
+            }
+            save_results(results, results_path)
+            log.info(f"  Operation variance ratio: {op_variance_ratio:.3f}")
+            log.info(f"  Topology variance ratio: {1.0 - op_variance_ratio:.3f}")
+
+    log.info("Diagnostics experiment complete.")
+    return results
+
+
+# ===================================================================
+# Experiment 6: NAS-Bench-301 (DARTS Search Space)
+# ===================================================================
+
+def run_nb301_experiment(
+    output_dir: str,
+    seeds: int = DEFAULT_SEEDS,
+    quick: bool = False,
+    logger: Optional[logging.Logger] = None,
+) -> Dict:
+    """
+    Run NAS-Bench-301 cross-search-space validation.
+
+    Tests FORGE on the DARTS search space (~10^18 architectures) via
+    surrogate predictions. Validates that pair-conditioned gating and
+    the adaptive mechanism scale to 8 operation types and larger cells.
+
+    Requires: pip install nasbench301 + downloaded surrogate models.
+    """
+    log = logger or logging.getLogger(__name__)
+    log.info("=" * 70)
+    log.info("EXPERIMENT 6: NAS-Bench-301 (DARTS Search Space)")
+    log.info("=" * 70)
+
+    try:
+        from gnn_nas.data.nasbench301 import load_nb301_graphs, DARTS_NUM_OPS
+    except ImportError:
+        log.warning("NAS-Bench-301 not available. Skipping. Install: pip install nasbench301")
+        return {}
+
+    device = get_device("auto")
+    results_path = os.path.join(output_dir, "results_nb301.json")
+    results = load_results(results_path)
+
+    n_seeds = QUICK_SEEDS if quick else min(seeds, 10)
+    n_samples = 1000 if quick else 10000
+
+    # NB301 has 7 ops + 3 special types = 10 node types
+    total_types = DARTS_NUM_OPS + 3  # 10
+    gnn_models = ["AFOI_VN", "AFOI", "GATES", "GIN"]
+    train_sizes = [500, 1000, 2000] if not quick else [500]
+
+    surrogate_dir = os.path.join(str(PROJECT_ROOT), "data", "raw", "nb301")
+    if not os.path.exists(surrogate_dir):
+        log.warning(f"NB-301 surrogate models not found at {surrogate_dir}. Skipping.")
+        return {}
+
+    # Sample architectures
+    graphs = load_nb301_graphs(surrogate_dir, n_samples=n_samples, seed=0, logger=log)
+    n_pool = len(graphs)
+    log.info(f"NB-301 pool: {n_pool} sampled architectures")
+
+    for train_size in train_sizes:
+        log.info(f"\n--- NB-301 training size: {train_size} ---")
+        for model_name in gnn_models:
+            for seed in range(n_seeds):
+                key = result_key(model_name, train_size, seed)
+                if is_done(results, key):
+                    continue
+
+                set_seed(seed)
+                train_g, test_g = split_data(graphs, train_size, seed)
+
+                # VN for VN models
+                if model_name in VN_MODELS:
+                    train_g = add_virtual_node(train_g, num_real_ops=total_types)
+                    test_g = add_virtual_node(test_g, num_real_ops=total_types)
+
+                train_n, test_n, mu, sigma = z_normalize_targets(
+                    train_g, test_g
+                )
+
+                input_dim = train_n[0].x.shape[1]
+                num_ops = input_dim
+
+                try:
+                    t_start = time.time()
+                    # NB-301 DARTS: io nodes exist but at non-standard indices; use unified mode
+                    model = create_gnn_model(model_name, input_dim, device, has_io_nodes=False)
+                    n_params = sum(p.numel() for p in model.parameters())
+                    if hasattr(model, 'set_n_train'):
+                        model.set_n_train(train_size)
+
+                    loss_fn = HingeRankingLoss(margin=0.1)
+                    model = train_gnn_model(model, train_n, device, loss_fn)
+                    metrics = evaluate_gnn_model(model, test_n, device, mu, sigma)
+
+                    results[key] = {
+                        "model": model_name,
+                        "train_size": train_size,
+                        "seed": seed,
+                        "benchmark": "nb301",
+                        "metrics": {k: float(v) for k, v in metrics.items()},
+                        "wall_clock_seconds": round(time.time() - t_start, 2),
+                        "n_params": n_params,
+                    }
+                    del model
+                except Exception as e:
+                    log.warning(f"FAILED {key}: {e}")
+                    results[key] = {"model": model_name, "train_size": train_size,
+                                    "seed": seed, "error": str(e)}
+
+                save_results(results, results_path)
+
+    log.info("NB-301 experiment complete.")
+    return results
+
+
+# ===================================================================
+# Experiment 7: TransNAS-Bench-101 (Cross-Task Transfer)
+# ===================================================================
+
+def run_transnas_experiment(
+    output_dir: str,
+    seeds: int = DEFAULT_SEEDS,
+    quick: bool = False,
+    logger: Optional[logging.Logger] = None,
+) -> Dict:
+    """
+    Run TransNAS-Bench-101 cross-task validation.
+
+    Tests FORGE across 7 diverse tasks to validate that operation-pair
+    interactions transfer across tasks. Key experiment for universality claims.
+
+    Requires: pip install TransNASBench + downloaded data file.
+    """
+    log = logger or logging.getLogger(__name__)
+    log.info("=" * 70)
+    log.info("EXPERIMENT 7: TransNAS-Bench-101 (Cross-Task Transfer)")
+    log.info("=" * 70)
+
+    try:
+        from gnn_nas.data.transnasbench import load_transnas_graphs, TRANS_TASKS
+    except ImportError:
+        log.warning("TransNAS-Bench not available. Skipping. Install: pip install TransNASBench")
+        return {}
+
+    device = get_device("auto")
+    results_path = os.path.join(output_dir, "results_transnas.json")
+    results = load_results(results_path)
+
+    n_seeds = QUICK_SEEDS if quick else min(seeds, 10)
+    data_path = os.path.join(str(PROJECT_ROOT), "data", "raw", "transnas", "transnas-bench_v10141024.pth")
+
+    if not os.path.exists(data_path):
+        log.warning(f"TransNAS data not found at {data_path}. Skipping.")
+        return {}
+
+    tasks = ["class_scene", "class_object", "autoencoder"] if quick else TRANS_TASKS
+    gnn_models = ["AFOI_VN", "AFOI", "GATES", "GIN"]
+    train_sizes = [200, 500] if quick else [100, 200, 500, 1000]
+
+    for task in tasks:
+        log.info(f"\n--- TransNAS task: {task} ---")
+        try:
+            graphs = load_transnas_graphs(data_path, task=task, logger=log)
+        except Exception as e:
+            log.warning(f"Failed to load task {task}: {e}")
+            continue
+
+        n_pool = len(graphs)
+
+        for train_size in train_sizes:
+            if train_size >= n_pool * 0.8:
+                continue  # skip if training size exceeds available data
+
+            for model_name in gnn_models:
+                for seed in range(n_seeds):
+                    key = f"{model_name}__{task}__size{train_size}__seed{seed}"
+                    if key in results:
+                        continue
+
+                    set_seed(seed)
+                    train_g, test_g = split_data(graphs, train_size, seed)
+
+                    # Apply op-only (TransNAS already has 5-dim features)
+                    if model_name in VN_MODELS:
+                        train_g = add_virtual_node(train_g)
+                        test_g = add_virtual_node(test_g)
+
+                    train_n, test_n, mu, sigma = z_normalize_targets(
+                        train_g, test_g
+                    )
+                    input_dim = train_n[0].x.shape[1]
+
+                    try:
+                        t_start = time.time()
+                        # TransNAS: no distinguished input/output nodes
+                        model = create_gnn_model(model_name, input_dim, device, has_io_nodes=False)
+                        n_params = sum(p.numel() for p in model.parameters())
+                        if hasattr(model, 'set_n_train'):
+                            model.set_n_train(train_size)
+
+                        loss_fn = HingeRankingLoss(margin=0.1)
+                        model = train_gnn_model(model, train_n, device, loss_fn)
+                        metrics = evaluate_gnn_model(model, test_n, device, mu, sigma)
+
+                        results[key] = {
+                            "model": model_name,
+                            "task": task,
+                            "train_size": train_size,
+                            "seed": seed,
+                            "benchmark": "transnas",
+                            "metrics": {k: float(v) for k, v in metrics.items()},
+                            "wall_clock_seconds": round(time.time() - t_start, 2),
+                            "n_params": n_params,
+                        }
+                        del model
+                    except Exception as e:
+                        log.warning(f"FAILED {key}: {e}")
+                        results[key] = {"model": model_name, "task": task,
+                                        "train_size": train_size, "seed": seed,
+                                        "error": str(e)}
+
+                    save_results(results, results_path)
+
+    log.info("TransNAS experiment complete.")
+    return results
+
+
+# ===================================================================
+# Publication material generation
+# ===================================================================
+
+def generate_all_publications(
+    output_dir: str,
+    logger: Optional[logging.Logger] = None,
+) -> None:
+    """
+    Generate ALL publication materials from saved experiment results.
+
+    Produces LaTeX tables, figures (PDF + PNG), and statistical tests.
+
+    Args:
+        output_dir: Base experiments directory containing result JSON files.
+        logger: Logger instance.
+    """
+    log = logger or logging.getLogger(__name__)
+    log.info("=" * 70)
+    log.info("GENERATING PUBLICATION MATERIALS")
+    log.info("=" * 70)
+
+    tables_dir = os.path.join(output_dir, "tables")
+    figures_dir = os.path.join(output_dir, "figures")
+    os.makedirs(tables_dir, exist_ok=True)
+    os.makedirs(figures_dir, exist_ok=True)
+
+    # Load all results
+    nb101_results = load_results(os.path.join(output_dir, "results_nb101.json"))
+    ablation_results = load_results(os.path.join(output_dir, "results_ablation.json"))
+    nb201_results = load_results(os.path.join(output_dir, "results_nb201.json"))
+    ensemble_results = load_results(os.path.join(output_dir, "results_ensemble.json"))
+    diagnostics_results = load_results(os.path.join(output_dir, "results_diagnostics.json"))
+    nb301_results = load_results(os.path.join(output_dir, "results_nb301.json"))
+    transnas_results = load_results(os.path.join(output_dir, "results_transnas.json"))
+
+    # --- Statistical tests ---
+    stat_tests = {}
+    if nb101_results:
+        stat_tests["nb101"] = _compute_stat_tests_nb101(nb101_results, log)
+    save_results(stat_tests, os.path.join(output_dir, "statistical_tests.json"))
+    log.info("Statistical tests saved.")
+
+    # --- Tables ---
+    if nb101_results:
+        _generate_table_main_nb101(nb101_results, tables_dir, log)
+    if ablation_results:
+        _generate_table_ablation(ablation_results, tables_dir, log)
+    if nb201_results:
+        _generate_table_nb201(nb201_results, tables_dir, log)
+    if ensemble_results:
+        _generate_table_ensemble(ensemble_results, tables_dir, log)
+
+    # Cross-benchmark summary (NB-301 + TransNAS)
+    if nb301_results or transnas_results:
+        _generate_table_cross_benchmark(nb301_results, transnas_results, tables_dir, log)
+
+    # --- Figures ---
+    if nb101_results:
+        _generate_fig_sample_efficiency(nb101_results, figures_dir, log)
+        _generate_fig_scatter(nb101_results, figures_dir, log)
+    if ablation_results:
+        _generate_fig_ablation(ablation_results, figures_dir, log)
+        _generate_fig_less_is_more(ablation_results, figures_dir, log)
+    if nb201_results:
+        _generate_fig_nb201(nb201_results, figures_dir, log)
+    if ensemble_results:
+        _generate_fig_ensemble(ensemble_results, figures_dir, log)
+    if ablation_results:
+        _generate_fig_c_sensitivity(ablation_results, figures_dir, log)
+
+    # --- Raw data summary (always saved for downstream analysis) ---
+    raw_summary = {
+        "nb101_runs": len([k for k in nb101_results if "error" not in nb101_results.get(k, {})]) if nb101_results else 0,
+        "ablation_runs": len([k for k in ablation_results if "error" not in ablation_results.get(k, {})]) if ablation_results else 0,
+        "nb201_runs": len([k for k in nb201_results if "error" not in nb201_results.get(k, {})]) if nb201_results else 0,
+        "nb301_runs": len([k for k in nb301_results if "error" not in nb301_results.get(k, {})]) if nb301_results else 0,
+        "transnas_runs": len([k for k in transnas_results if "error" not in transnas_results.get(k, {})]) if transnas_results else 0,
+        "diagnostics": bool(diagnostics_results),
+        "ensemble": bool(ensemble_results),
+    }
+    save_results(raw_summary, os.path.join(output_dir, "experiment_summary.json"))
+    log.info(f"Experiment summary: {raw_summary}")
+
+    log.info("All publication materials generated.")
+
+
+# ---------------------------------------------------------------------------
+# Statistical tests
+# ---------------------------------------------------------------------------
+
+def _compute_stat_tests_nb101(results: Dict, log: logging.Logger) -> Dict:
+    """Run Wilcoxon tests comparing AFOI_VN against each baseline at each size."""
+    tests = {}
+    # Group results by (model, train_size) -> list of KT values
+    # Group by (model, size, seed) for proper seed-paired comparisons
+    by_seed = {}  # (model, size, seed) -> kt
+    for key, val in results.items():
+        if "error" in val or "metrics" not in val:
+            continue
+        model = val.get("model", "")
+        size = val.get("train_size", 0)
+        seed = val.get("seed", -1)
+        kt = val["metrics"].get("kendall_tau", None)
+        if kt is not None:
+            by_seed[(model, size, seed)] = kt
+
+    # Also build the old grouped structure for backward compat
+    grouped = defaultdict(list)
+    for (model, size, seed) in sorted(by_seed.keys()):
+        grouped[(model, size)].append(by_seed[(model, size, seed)])
+
+    sizes = sorted(set(s for _, s in grouped.keys()))
+    models = sorted(set(m for m, _ in grouped.keys()))
+
+    # Compare AFOI_VN (our best) against all others
+    ref_model = "AFOI_VN"
+    for size in sizes:
+        ref_vals = grouped.get((ref_model, size), [])
+        if len(ref_vals) < 3:
+            continue
+        size_tests = {}
+        for model in models:
+            if model == ref_model:
+                continue
+            # Pair by seed explicitly for correct Wilcoxon test
+            paired_ref, paired_other = [], []
+            all_seeds = set(s for m, sz, s in by_seed if m == ref_model and sz == size)
+            for seed in sorted(all_seeds):
+                r_kt = by_seed.get((ref_model, size, seed))
+                o_kt = by_seed.get((model, size, seed))
+                if r_kt is not None and o_kt is not None:
+                    paired_ref.append(r_kt)
+                    paired_other.append(o_kt)
+            if len(paired_ref) < 3:
+                continue
+            stat, p_val, effect = wilcoxon_test(paired_ref, paired_other)
+            size_tests[model] = {
+                "statistic": stat,
+                "p_value": p_val,
+                "effect_size": effect,
+                "n_pairs": len(paired_ref),
+            }
+        tests[f"size_{size}"] = size_tests
+
+    # Bonferroni correction across all comparisons
+    all_p = []
+    for size_key, model_tests in tests.items():
+        for model, t in model_tests.items():
+            all_p.append(t["p_value"])
+
+    if all_p:
+        corrected = bonferroni_correct(all_p)
+        idx = 0
+        for size_key, model_tests in tests.items():
+            for model in model_tests:
+                p_corr, significant = corrected[idx]
+                model_tests[model]["p_corrected"] = p_corr
+                model_tests[model]["significant"] = significant
+                idx += 1
+
+    log.info(f"  Computed {len(all_p)} pairwise statistical tests.")
+    return tests
+
+
+# ---------------------------------------------------------------------------
+# LaTeX table generators
+# ---------------------------------------------------------------------------
+
+def _collect_metric_by_model_size(
+    results: Dict,
+    metric_key: str,
+    model_field: str = "model",
+) -> Dict[str, Dict[int, List[float]]]:
+    """Collect metric values grouped by (model, train_size)."""
+    grouped = defaultdict(lambda: defaultdict(list))
+    for key, val in results.items():
+        if "error" in val or "metrics" not in val:
+            continue
+        model = val.get(model_field, "")
+        size = val.get("train_size", 0)
+        v = val["metrics"].get(metric_key, None)
+        if v is not None:
+            grouped[model][size].append(v)
+    return dict(grouped)
+
+
+def _generate_table_main_nb101(results: Dict, tables_dir: str, log: logging.Logger) -> None:
+    """Generate the main NB101 comparison table (LaTeX)."""
+    log.info("Generating table_main_nb101.tex ...")
+
+    kt_data = _collect_metric_by_model_size(results, "kendall_tau")
+    sp_data = _collect_metric_by_model_size(results, "spearman")
+    rmse_data = _collect_metric_by_model_size(results, "rmse")
+    p1_data = _collect_metric_by_model_size(results, "top1pct_precision")
+    p5_data = _collect_metric_by_model_size(results, "top5pct_precision")
+
+    models_order = [
+        "AFOI_VN", "AFOI", "AFOI_scalar", "FOI",
+        "GATES", "GATES_VN",
+        "GIN", "GAT", "GCN", "RF",
+    ]
+    display_names = {
+        "AFOI_VN": r"\textbf{FORGE + VN (ours)}",
+        "AFOI": r"FORGE (ours)",
+        "AFOI_scalar": r"FORGE-scalar",
+        "FOI": r"FOI-Predictor",
+        "GATES": r"GATES (reimpl)",
+        "GATES_VN": r"GATES + VN",
+        "GIN": "GIN",
+        "GAT": "GAT",
+        "GCN": "GCN",
+        "RF": "Random Forest",
+    }
+
+    sizes = sorted(set(s for d in kt_data.values() for s in d.keys()))
+
+    lines = []
+    lines.append(r"\begin{table}[t]")
+    lines.append(r"\centering")
+    lines.append(r"\caption{NAS-Bench-101 main comparison. Kendall's $\tau$ "
+                 r"(mean $\pm$ std) across training set sizes. "
+                 r"Best per column in \textbf{bold}.}")
+    lines.append(r"\label{tab:main_nb101}")
+
+    n_cols = len(sizes) + 1
+    col_spec = "l" + "c" * len(sizes)
+    lines.append(r"\begin{tabular}{" + col_spec + "}")
+    lines.append(r"\toprule")
+
+    # Header
+    header = "Model"
+    for s in sizes:
+        pct = s / NB101_POOL_SIZE * 100
+        header += f" & $N$={s} ({pct:.1f}\\%)"
+    header += r" \\"
+    lines.append(header)
+    lines.append(r"\midrule")
+
+    # Find best per column
+    best_per_size = {}
+    for s in sizes:
+        best_kt = -1
+        for m in models_order:
+            vals = kt_data.get(m, {}).get(s, [])
+            if vals and np.mean(vals) > best_kt:
+                best_kt = np.mean(vals)
+        best_per_size[s] = best_kt
+
+    # Rows
+    for m in models_order:
+        row = display_names.get(m, m)
+        for s in sizes:
+            vals = kt_data.get(m, {}).get(s, [])
+            if vals:
+                mean_val = np.mean(vals)
+                std_val = np.std(vals, ddof=1) if len(vals) > 1 else 0
+                cell = f"{mean_val:.4f} $\\pm$ {std_val:.4f}"
+                if abs(mean_val - best_per_size[s]) < 1e-6:
+                    cell = r"\textbf{" + cell + "}"
+            else:
+                cell = "--"
+            row += f" & {cell}"
+        row += r" \\"
+        lines.append(row)
+
+    lines.append(r"\bottomrule")
+    lines.append(r"\end{tabular}")
+    lines.append(r"\end{table}")
+
+    tex_path = os.path.join(tables_dir, "table_main_nb101.tex")
+    with open(tex_path, "w") as f:
+        f.write("\n".join(lines))
+    log.info(f"  Saved {tex_path}")
+
+    # Also generate a multi-metric summary table
+    _generate_table_features(
+        kt_data, sp_data, rmse_data, p1_data, p5_data,
+        sizes, models_order, display_names, tables_dir, log,
+    )
+
+
+def _generate_table_features(
+    kt_data, sp_data, rmse_data, p1_data, p5_data,
+    sizes, models_order, display_names, tables_dir, log,
+) -> None:
+    """Generate a multi-metric feature correlation table."""
+    log.info("Generating table_features.tex ...")
+
+    # Use the largest training size for the feature table
+    if not sizes:
+        return
+    s = sizes[-1]
+
+    lines = []
+    lines.append(r"\begin{table}[t]")
+    lines.append(r"\centering")
+    n_seeds = max(len(v) for v in kt_data.values() for v in v.values()) if kt_data else 50
+    lines.append(r"\caption{Multi-metric comparison at $N$=" + str(s) +
+                 r" (mean $\pm$ std, " + str(n_seeds) + r" seeds).}")
+    lines.append(r"\label{tab:features}")
+    lines.append(r"\begin{tabular}{lccccc}")
+    lines.append(r"\toprule")
+    lines.append(r"Model & KT $\uparrow$ & Spearman $\uparrow$ & RMSE $\downarrow$ "
+                 r"& P@1\% $\uparrow$ & P@5\% $\uparrow$ \\")
+    lines.append(r"\midrule")
+
+    for m in models_order:
+        row = display_names.get(m, m)
+        for data_dict in [kt_data, sp_data, rmse_data, p1_data, p5_data]:
+            vals = data_dict.get(m, {}).get(s, [])
+            if vals:
+                row += f" & {format_mean_std(vals, precision=4)}"
+            else:
+                row += " & --"
+        row += r" \\"
+        lines.append(row)
+
+    lines.append(r"\bottomrule")
+    lines.append(r"\end{tabular}")
+    lines.append(r"\end{table}")
+
+    tex_path = os.path.join(tables_dir, "table_features.tex")
+    with open(tex_path, "w") as f:
+        f.write("\n".join(lines))
+    log.info(f"  Saved {tex_path}")
+
+
+def _generate_table_ablation(results: Dict, tables_dir: str, log: logging.Logger) -> None:
+    """Generate the ablation results table."""
+    log.info("Generating table_ablation.tex ...")
+
+    variant_names = {
+        "forge_full": r"\textbf{FORGE (full)}",
+        "no_vn": r"$-$ Virtual Node",
+        "no_pair": r"$-$ Pair Gate",
+        "no_bidir": r"$-$ Bidirectional",
+        "no_net2net": r"$-$ Net2Net Init",
+        "no_adapt": r"$-$ Adaptive Gate (FOI)",
+        "full_features": r"$-$ Op-Only (use 11d)",
+        "mse_loss": r"$-$ Hinge Loss (use MSE)",
+        "gin_baseline": "GIN (no gating)",
+        "gates_baseline": "GATES (dst-only)",
+    }
+    variant_order = [
+        "forge_full", "no_vn", "no_pair", "no_bidir", "no_net2net",
+        "no_adapt", "full_features", "mse_loss", "gin_baseline", "gates_baseline",
+    ]
+
+    # Collect metrics per variant
+    grouped = defaultdict(lambda: defaultdict(list))
+    for key, val in results.items():
+        if "error" in val or "metrics" not in val:
+            continue
+        variant = val.get("variant", "")
+        for metric_name in ["kendall_tau", "spearman", "rmse", "top1pct_precision"]:
+            v = val["metrics"].get(metric_name, None)
+            if v is not None:
+                grouped[variant][metric_name].append(v)
+
+    lines = []
+    lines.append(r"\begin{table}[t]")
+    lines.append(r"\centering")
+    # Dynamically determine seed count from data
+    abl_seeds = max((len([k2 for k2, v2 in results.items()
+                         if isinstance(v2, dict) and v2.get('variant') == var and 'metrics' in v2])
+                     for var in variant_order), default=50)
+    lines.append(r"\caption{Ablation study on NAS-Bench-101 (0.5\% training data, "
+                 + str(abl_seeds) + r" seeds).}")
+    lines.append(r"\label{tab:ablation}")
+    lines.append(r"\begin{tabular}{lcccc}")
+    lines.append(r"\toprule")
+    lines.append(r"Variant & KT $\uparrow$ & Spearman $\uparrow$ "
+                 r"& RMSE $\downarrow$ & P@1\% $\uparrow$ \\")
+    lines.append(r"\midrule")
+
+    for v in variant_order:
+        row = variant_names.get(v, v)
+        for mk in ["kendall_tau", "spearman", "rmse", "top1pct_precision"]:
+            vals = grouped.get(v, {}).get(mk, [])
+            if vals:
+                row += f" & {format_mean_std(vals, precision=4)}"
+            else:
+                row += " & --"
+        row += r" \\"
+        lines.append(row)
+
+    lines.append(r"\bottomrule")
+    lines.append(r"\end{tabular}")
+    lines.append(r"\end{table}")
+
+    tex_path = os.path.join(tables_dir, "table_ablation.tex")
+    with open(tex_path, "w") as f:
+        f.write("\n".join(lines))
+    log.info(f"  Saved {tex_path}")
+
+
+def _generate_table_nb201(results: Dict, tables_dir: str, log: logging.Logger) -> None:
+    """Generate the NAS-Bench-201 cross-dataset table."""
+    log.info("Generating table_nb201.tex ...")
+
+    model_names = {
+        "AFOI_VN": r"\textbf{FORGE + VN (ours)}",
+        "AFOI": r"FORGE (ours)",
+        "FOI": r"FOI-Predictor",
+        "GATES": r"GATES",
+        "GIN": "GIN",
+        "RF": "Random Forest",
+    }
+    model_order = ["AFOI_VN", "AFOI", "FOI", "GATES", "GIN", "RF"]
+
+    # Collect: model -> dataset -> train_size -> [kt values]
+    grouped = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+    for key, val in results.items():
+        if "error" in val or "metrics" not in val:
+            continue
+        model = val.get("model", "")
+        ds = val.get("dataset", "")
+        size = val.get("train_size", 0)
+        kt = val["metrics"].get("kendall_tau", None)
+        if kt is not None:
+            grouped[model][ds][size].append(kt)
+
+    sizes = sorted(set(
+        s for md in grouped.values() for dd in md.values() for s in dd.keys()
+    ))
+
+    lines = []
+    lines.append(r"\begin{table}[t]")
+    lines.append(r"\centering")
+    lines.append(r"\caption{NAS-Bench-201 cross-dataset results (Kendall's $\tau$, "
+                 r"mean $\pm$ std).}")
+    lines.append(r"\label{tab:nb201}")
+
+    n_size_cols = len(sizes)
+    lines.append(r"\begin{tabular}{ll" + "c" * n_size_cols + "}")
+    lines.append(r"\toprule")
+
+    header = "Dataset & Model"
+    for s in sizes:
+        header += f" & $N$={s}"
+    header += r" \\"
+    lines.append(header)
+    lines.append(r"\midrule")
+
+    for ds in NB201_DATASETS:
+        first = True
+        for m in model_order:
+            ds_label = ds if first else ""
+            first = False
+            row = f"{ds_label} & {model_names.get(m, m)}"
+            for s in sizes:
+                vals = grouped.get(m, {}).get(ds, {}).get(s, [])
+                if vals:
+                    row += f" & {format_mean_std(vals, precision=4)}"
+                else:
+                    row += " & --"
+            row += r" \\"
+            lines.append(row)
+        lines.append(r"\midrule")
+
+    # Remove last \midrule and add \bottomrule
+    if lines[-1] == r"\midrule":
+        lines[-1] = r"\bottomrule"
+
+    lines.append(r"\end{tabular}")
+    lines.append(r"\end{table}")
+
+    tex_path = os.path.join(tables_dir, "table_nb201.tex")
+    with open(tex_path, "w") as f:
+        f.write("\n".join(lines))
+    log.info(f"  Saved {tex_path}")
+
+
+def _generate_table_ensemble(results: Dict, tables_dir: str, log: logging.Logger) -> None:
+    """Generate the ensemble results table, grouped by model then ensemble size."""
+    log.info("Generating table_ensemble.tex ...")
+
+    ens_eval = results.get("ensemble_comparison", {})
+    if not ens_eval:
+        log.warning("  No ensemble evaluation data found. Skipping.")
+        return
+
+    display_names = {
+        "FORGE_VN": r"\textbf{FORGE+VN (ours)}",
+        "GATES": "GATES",
+    }
+
+    # Group by model, then by ensemble size
+    from collections import defaultdict
+    model_groups = defaultdict(dict)  # model -> {size: metrics_list}
+    for ens_key, metrics_list in ens_eval.items():
+        if not metrics_list:
+            continue
+        parts = ens_key.rsplit("_ensemble_", 1)
+        if len(parts) != 2:
+            continue
+        model_name, ens_size_str = parts
+        model_groups[model_name][int(ens_size_str)] = metrics_list
+
+    lines = []
+    lines.append(r"\begin{table}[t]")
+    lines.append(r"\centering")
+    lines.append(r"\caption{Ensemble performance on NAS-Bench-101 (0.5\% training data).}")
+    lines.append(r"\label{tab:ensemble}")
+    lines.append(r"\begin{tabular}{llcccc}")
+    lines.append(r"\toprule")
+    lines.append(r"Model & $k$ & KT $\uparrow$ & Spearman $\uparrow$ "
+                 r"& RMSE $\downarrow$ & P@1\% $\uparrow$ \\")
+    lines.append(r"\midrule")
+
+    for model_name in ["FORGE_VN", "GATES"]:
+        if model_name not in model_groups:
+            continue
+        sizes = sorted(model_groups[model_name].keys())
+        for i, ens_size in enumerate(sizes):
+            metrics_list = model_groups[model_name][ens_size]
+            model_col = display_names.get(model_name, model_name) if i == 0 else ""
+            row = f"{model_col} & {ens_size}"
+            for mk in ["kendall_tau", "spearman", "rmse", "top1pct_precision"]:
+                vals = [m.get(mk, np.nan) for m in metrics_list if mk in m]
+                if vals:
+                    row += f" & {format_mean_std(vals, precision=4)}"
+                else:
+                    row += " & --"
+            row += r" \\"
+            lines.append(row)
+        lines.append(r"\midrule")
+
+    if lines[-1] == r"\midrule":
+        lines.pop()
+
+    lines.append(r"\bottomrule")
+    lines.append(r"\end{tabular}")
+    lines.append(r"\end{table}")
+
+    tex_path = os.path.join(tables_dir, "table_ensemble.tex")
+    with open(tex_path, "w") as f:
+        f.write("\n".join(lines))
+    log.info(f"  Saved {tex_path}")
+
+
+def _generate_table_cross_benchmark(
+    nb301_results: Optional[Dict], transnas_results: Optional[Dict],
+    tables_dir: str, log: logging.Logger,
+) -> None:
+    """Generate cross-benchmark generalization table (NB-301 + TransNAS)."""
+    log.info("Generating table_cross_benchmark.tex ...")
+
+    lines = []
+    lines.append(r"\begin{table}[t]")
+    lines.append(r"\centering")
+    lines.append(r"\caption{Cross-benchmark generalization: Kendall's $\tau$ on NB-301 and TransNAS-Bench-101.}")
+    lines.append(r"\label{tab:cross_benchmark}")
+    lines.append(r"\begin{tabular}{llcc}")
+    lines.append(r"\toprule")
+    lines.append(r"Benchmark & Model & KT $\uparrow$ & Spearman $\uparrow$ \\")
+    lines.append(r"\midrule")
+
+    model_order = ["AFOI_VN", "AFOI", "FOI", "GATES", "GIN"]
+    display = {"AFOI_VN": r"\textbf{FORGE+VN (ours)}", "AFOI": "FORGE (ours)",
+               "FOI": "FOI-Predictor", "GATES": "GATES", "GIN": "GIN"}
+
+    for label, results in [("NB-301", nb301_results), ("TransNAS", transnas_results)]:
+        if not results:
+            continue
+        grouped = defaultdict(list)
+        for k, v in results.items():
+            if not isinstance(v, dict) or 'metrics' not in v:
+                continue
+            grouped[v['model']].append(v['metrics'])
+        first = True
+        for model in model_order:
+            if model not in grouped:
+                continue
+            kts = [m['kendall_tau'] for m in grouped[model] if 'kendall_tau' in m]
+            sps = [m['spearman'] for m in grouped[model] if 'spearman' in m]
+            if not kts:
+                continue
+            bench_col = label if first else ""
+            first = False
+            lines.append(
+                f"{bench_col} & {display.get(model, model)} "
+                f"& {format_mean_std(kts)} & {format_mean_std(sps)} \\\\"
+            )
+        lines.append(r"\midrule")
+
+    # Remove trailing midrule
+    if lines[-1] == r"\midrule":
+        lines.pop()
+
+    lines.append(r"\bottomrule")
+    lines.append(r"\end{tabular}")
+    lines.append(r"\end{table}")
+
+    tex_path = os.path.join(tables_dir, "table_cross_benchmark.tex")
+    with open(tex_path, "w") as f:
+        f.write("\n".join(lines))
+    log.info(f"  Saved {tex_path}")
+
+
+# ---------------------------------------------------------------------------
+# Figure generators
+# ---------------------------------------------------------------------------
+
+def _generate_fig_sample_efficiency(
+    results: Dict, figures_dir: str, log: logging.Logger,
+) -> None:
+    """Generate sample efficiency figure: KT vs training size with CI bands."""
+    log.info("Generating fig_sample_efficiency ...")
+
+    kt_data = _collect_metric_by_model_size(results, "kendall_tau")
+
+    # Convert to the format expected by plot_sample_efficiency
+    # {method_name: {train_size: [values]}}
+    if not kt_data:
+        log.warning("  No KT data available. Skipping figure.")
+        return
+
+    display = {
+        "AFOI_VN": "FORGE+VN (ours)",
+        "AFOI": "FORGE (ours)",
+        "AFOI_scalar": "FORGE-scalar",
+        "FOI": "FOI-Predictor",
+        "GATES": "GATES",
+        "GATES_VN": "GATES+VN",
+        "GIN": "GIN",
+        "GAT": "GAT",
+        "GCN": "GCN",
+        "RF": "Random Forest",
+    }
+
+    plot_data = {}
+    for model, size_dict in kt_data.items():
+        label = display.get(model, model)
+        plot_data[label] = {int(s): vals for s, vals in size_dict.items()}
+
+    output_path = os.path.join(figures_dir, "fig_sample_efficiency")
+    plot_sample_efficiency(
+        plot_data,
+        output_path,
+        metric_name="Kendall's $\\tau$",
+        xlabel="Training set size $N$",
+        title="NAS-Bench-101: Sample Efficiency",
+    )
+    log.info(f"  Saved {output_path}.pdf and .png")
+
+
+def _generate_fig_scatter(results: Dict, figures_dir: str, log: logging.Logger) -> None:
+    """
+    Generate prediction scatter plot for the best FORGE run at the
+    largest training size.
+
+    Note: Since we do not store per-architecture predictions in the main
+    experiment (to save space), this figure uses a placeholder message
+    if individual predictions are unavailable. The ensemble experiment
+    does store individual predictions and can be used instead.
+    """
+    log.info("Generating fig_scatter (placeholder -- requires individual predictions)...")
+
+    # Check ensemble results for individual predictions
+    ens_path = os.path.join(os.path.dirname(figures_dir), "results_ensemble.json")
+    ens_results = load_results(ens_path)
+
+    # Try FORGE predictions first, then GATES for comparison
+    for model_key, title in [
+        ("predictions_FORGE_VN", "FORGE+VN: Predicted vs True (NB101, 0.5%)"),
+        ("predictions_GATES", "GATES: Predicted vs True (NB101, 0.5%)"),
+    ]:
+        model_preds = ens_results.get(model_key, {})
+        seed_data = model_preds.get("seed_0", {})
+        if "predictions" in seed_data and "test_targets" in seed_data:
+            preds = np.array(seed_data["predictions"])
+            targets = np.array(seed_data["test_targets"])
+            safe_name = model_key.replace("predictions_", "").lower()
+            output_path = os.path.join(figures_dir, f"fig_scatter_{safe_name}")
+            plot_prediction_scatter(preds, targets, output_path, title=title)
+            log.info(f"  Saved {output_path}.pdf and .png")
+
+    if not ens_results:
+        log.info("  Skipped: no ensemble prediction data available.")
+
+
+def _generate_fig_ablation(results: Dict, figures_dir: str, log: logging.Logger) -> None:
+    """Generate ablation bar chart."""
+    log.info("Generating fig_ablation ...")
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+
+    variant_labels = {
+        "forge_full": "FORGE (full)",
+        "no_vn": "-VN",
+        "no_pair": "-Pair Gate",
+        "no_bidir": "-Bidir",
+        "no_net2net": "-Net2Net",
+        "no_adapt": "-Adaptive (FOI)",
+        "full_features": "-OpOnly (11d)",
+        "mse_loss": "-Hinge (MSE)",
+        "gin_baseline": "GIN",
+        "gates_baseline": "GATES",
+    }
+    variant_order = [
+        "forge_full", "no_vn", "no_pair", "no_bidir", "no_net2net",
+        "no_adapt", "full_features", "mse_loss", "gin_baseline", "gates_baseline",
+    ]
+
+    grouped = defaultdict(list)
+    for key, val in results.items():
+        if "error" in val or "metrics" not in val:
+            continue
+        variant = val.get("variant", "")
+        kt = val["metrics"].get("kendall_tau", None)
+        if kt is not None:
+            grouped[variant].append(kt)
+
+    labels, means, stds = [], [], []
+    for v in variant_order:
+        vals = grouped.get(v, [])
+        if vals:
+            labels.append(variant_labels.get(v, v))
+            means.append(np.mean(vals))
+            stds.append(np.std(vals, ddof=1) if len(vals) > 1 else 0)
+
+    if not labels:
+        log.warning("  No ablation data. Skipping figure.")
+        return
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+    colors = sns.color_palette("colorblind", n_colors=len(labels))
+    colors[0] = sns.color_palette("colorblind")[2]  # Make "Full FORGE" stand out
+    bars = ax.barh(labels, means, xerr=stds, capsize=4, color=colors, edgecolor="black", linewidth=0.5)
+    ax.set_xlabel("Kendall's $\\tau$")
+    ax.set_title("Ablation Study (NB101, 0.5% training data)")
+    ax.set_xlim(left=min(means) - 0.05 if means else 0)
+    ax.invert_yaxis()  # Best at top
+
+    _save_figure(fig, os.path.join(figures_dir, "fig_ablation.pdf"))
+    log.info(f"  Saved fig_ablation.pdf and .png")
+
+
+def _generate_fig_less_is_more(results: Dict, figures_dir: str, log: logging.Logger) -> None:
+    """Generate 'Less is More' figure: op-only vs full features across training sizes."""
+    log.info("Generating fig_less_is_more ...")
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from collections import defaultdict
+
+    # Collect less-is-more results (keyed as lim_op_only / lim_full_features)
+    data = defaultdict(lambda: defaultdict(list))  # mode -> size -> [kt]
+    for k, v in results.items():
+        if not isinstance(v, dict) or 'metrics' not in v:
+            continue
+        variant = v.get('variant', '')
+        if not variant.startswith('lim_'):
+            continue
+        mode = variant.replace('lim_', '')
+        size = v['train_size']
+        kt = v['metrics'].get('kendall_tau')
+        if kt is not None:
+            data[mode][size].append(kt)
+
+    if not data:
+        log.warning("  No less-is-more data. Skipping figure.")
+        return
+
+    styles = {
+        "op_only": {"color": "steelblue", "marker": "o", "label": "Op-only (5d)"},
+        "full_features": {"color": "coral", "marker": "s", "label": "Full features (11d)"},
+    }
+
+    fig, ax = plt.subplots(figsize=(6, 4))
+    for mode in ["op_only", "full_features"]:
+        if mode not in data:
+            continue
+        sizes = sorted(data[mode].keys())
+        means = [np.mean(data[mode][s]) for s in sizes]
+        stds = [np.std(data[mode][s], ddof=1) if len(data[mode][s]) > 1 else 0 for s in sizes]
+        s = styles[mode]
+        ax.errorbar(sizes, means, yerr=stds, marker=s["marker"], capsize=4,
+                    color=s["color"], linewidth=2, markersize=8, label=s["label"])
+
+    ax.set_xlabel("Training size (N)")
+    ax.set_ylabel("Kendall's $\\tau$")
+    ax.set_title("Less is More: Op-only vs Full Features (NB-101)")
+    ax.set_xscale("log")
+    ax.legend()
+
+    _save_figure(fig, os.path.join(figures_dir, "fig_less_is_more.pdf"))
+    log.info(f"  Saved fig_less_is_more.pdf and .png")
+
+
+def _generate_fig_nb201(results: Dict, figures_dir: str, log: logging.Logger) -> None:
+    """Generate NB201 grouped bar chart by dataset."""
+    log.info("Generating fig_nb201 ...")
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+
+    # Collect KT at the LARGEST training size only (avoid mixing sizes)
+    # First find the largest training size per model-dataset pair
+    max_size_per = defaultdict(int)
+    for key, val in results.items():
+        if "error" in val or "metrics" not in val:
+            continue
+        model = val.get("model", "")
+        ds = val.get("dataset", "")
+        size = val.get("train_size", 0)
+        max_size_per[(model, ds)] = max(max_size_per[(model, ds)], size)
+
+    grouped = defaultdict(lambda: defaultdict(list))
+    for key, val in results.items():
+        if "error" in val or "metrics" not in val:
+            continue
+        model = val.get("model", "")
+        ds = val.get("dataset", "")
+        size = val.get("train_size", 0)
+        kt = val["metrics"].get("kendall_tau", None)
+        # Only include results at the largest training size
+        if kt is not None and size == max_size_per.get((model, ds), 0):
+            grouped[model][ds].append(kt)
+
+    if not grouped:
+        log.warning("  No NB201 data. Skipping figure.")
+        return
+
+    model_order = ["AFOI_VN", "AFOI", "FOI", "GATES", "GIN", "RF"]
+    display = {
+        "AFOI_VN": "FORGE+VN (ours)", "AFOI": "FORGE (ours)", "FOI": "FOI-Predictor",
+        "GATES": "GATES", "GIN": "GIN", "RF": "RF",
+    }
+
+    fig, axes = plt.subplots(1, 3, figsize=(12, 4), sharey=True)
+    for ax, ds in zip(axes, NB201_DATASETS):
+        means, stds, labels = [], [], []
+        for m in model_order:
+            vals = grouped.get(m, {}).get(ds, [])
+            if vals:
+                means.append(np.mean(vals))
+                stds.append(np.std(vals, ddof=1) if len(vals) > 1 else 0)
+                labels.append(display.get(m, m))
+
+        if labels:
+            colors = sns.color_palette("colorblind", n_colors=len(labels))
+            ax.bar(labels, means, yerr=stds, capsize=4, color=colors,
+                   edgecolor="black", linewidth=0.5)
+        ax.set_title(ds)
+        ax.set_ylabel("Kendall's $\\tau$" if ax == axes[0] else "")
+
+    fig.suptitle("NAS-Bench-201 Cross-Dataset Results")
+    fig.tight_layout()
+    _save_figure(fig, os.path.join(figures_dir, "fig_nb201.pdf"))
+    log.info(f"  Saved fig_nb201.pdf and .png")
+
+
+def _generate_fig_ensemble(results: Dict, figures_dir: str, log: logging.Logger) -> None:
+    """Generate comparative ensemble scaling curves (FORGE vs GATES)."""
+    log.info("Generating fig_ensemble ...")
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ens_eval = results.get("ensemble_comparison", {})
+    if not ens_eval:
+        log.warning("  No ensemble data. Skipping figure.")
+        return
+
+    # Group by model name, then by ensemble size
+    model_data = {}  # model_name -> {size: [kt_vals]}
+    for ens_key, metrics_list in ens_eval.items():
+        if not metrics_list:
+            continue
+        parts = ens_key.rsplit("_ensemble_", 1)
+        if len(parts) != 2:
+            continue
+        model_name, ens_size_str = parts
+        try:
+            ens_size = int(ens_size_str)
+        except ValueError:
+            continue
+        kt_vals = [m.get("kendall_tau", np.nan) for m in metrics_list if "kendall_tau" in m]
+        if kt_vals:
+            model_data.setdefault(model_name, {})
+            model_data[model_name][ens_size] = kt_vals
+
+    if not model_data:
+        log.warning("  No ensemble KT data. Skipping figure.")
+        return
+
+    colors = {"FORGE_VN": "steelblue", "GATES": "coral"}
+    markers = {"FORGE_VN": "o", "GATES": "s"}
+    display = {"FORGE_VN": "FORGE+VN (ours)", "GATES": "GATES"}
+
+    fig, ax = plt.subplots(figsize=(6, 4))
+    for model_name in ["FORGE_VN", "GATES"]:
+        if model_name not in model_data:
+            continue
+        sizes = sorted(model_data[model_name].keys())
+        means = [np.mean(model_data[model_name][s]) for s in sizes]
+        stds = [np.std(model_data[model_name][s], ddof=1)
+                if len(model_data[model_name][s]) > 1 else 0 for s in sizes]
+        ax.errorbar(sizes, means, yerr=stds,
+                    marker=markers.get(model_name, "^"), capsize=4,
+                    color=colors.get(model_name, "gray"),
+                    linewidth=2, markersize=8,
+                    label=display.get(model_name, model_name))
+
+    ax.set_xlabel("Ensemble size (k)")
+    ax.set_ylabel("Kendall's $\\tau$")
+    ax.set_title("Ensemble Scaling (NB-101, 0.5\\% training)")
+    ax.legend()
+
+    _save_figure(fig, os.path.join(figures_dir, "fig_ensemble.pdf"))
+    log.info(f"  Saved fig_ensemble.pdf and .png")
+
+
+def _generate_fig_c_sensitivity(results: Dict, figures_dir: str, log: logging.Logger) -> None:
+    """Generate conceptor C sensitivity figure: KT vs C at multiple training sizes."""
+    log.info("Generating fig_c_sensitivity ...")
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    # Collect conceptor_C* variants
+    from collections import defaultdict
+    # size -> C -> [kt]
+    data = defaultdict(lambda: defaultdict(list))
+    for k, v in results.items():
+        if not isinstance(v, dict) or 'metrics' not in v:
+            continue
+        variant = v.get('variant', '')
+        if not variant.startswith('conceptor_C'):
+            continue
+        c_val = v.get('conceptor_C', 10.0)
+        size = v['train_size']
+        kt = v['metrics'].get('kendall_tau')
+        if kt is not None:
+            data[size][c_val].append(kt)
+
+    if not data:
+        log.warning("  No C sensitivity data. Skipping figure.")
+        return
+
+    fig, ax = plt.subplots(figsize=(7, 5))
+    colors = plt.cm.viridis(np.linspace(0.2, 0.9, len(data)))
+
+    for idx, size in enumerate(sorted(data.keys())):
+        c_vals = sorted(data[size].keys())
+        means = [np.mean(data[size][c]) for c in c_vals]
+        stds = [np.std(data[size][c], ddof=1) if len(data[size][c]) > 1 else 0 for c in c_vals]
+        frac = size / NB101_POOL_SIZE * 100
+        ax.errorbar(c_vals, means, yerr=stds, marker="o", capsize=4,
+                    color=colors[idx], linewidth=2, markersize=7,
+                    label=f"N={size} ({frac:.1f}%)")
+
+    ax.set_xlabel("Conceptor constant $C$")
+    ax.set_ylabel("Kendall's $\\tau$")
+    ax.set_title("Sensitivity to Regularization Scale $C$ (NB-101)")
+    ax.set_xscale("log")
+    ax.legend(fontsize=9)
+
+    _save_figure(fig, os.path.join(figures_dir, "fig_c_sensitivity.pdf"))
+    log.info(f"  Saved fig_c_sensitivity.pdf and .png")
+
+
+# ===================================================================
+# Main CLI
+# ===================================================================
+
+def parse_args() -> argparse.Namespace:
+    """Parse command-line arguments."""
+    parser = argparse.ArgumentParser(
+        description="FORGE -- Comprehensive Experiment Runner",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  python scripts/run_experiments.py --experiment nb101
+  python scripts/run_experiments.py --experiment all --quick
+  python scripts/run_experiments.py --experiment ablation --seeds 10
+  python scripts/run_experiments.py --experiment all --seeds 50
+        """,
+    )
+    parser.add_argument(
+        "--experiment",
+        type=str,
+        choices=["nb101", "nb201", "nb301", "transnas", "ablation", "ensemble", "diagnostics", "all"],
+        required=True,
+        help="Which experiment to run.",
+    )
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help="Quick validation mode: 2 seeds, reduced training sizes.",
+    )
+    parser.add_argument(
+        "--seeds",
+        type=int,
+        default=DEFAULT_SEEDS,
+        help=f"Number of random seeds per configuration (default: {DEFAULT_SEEDS}).",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=str,
+        default=None,
+        help="Output directory for results (default: experiments/publication_YYYYMMDD).",
+    )
+    return parser.parse_args()
+
+
+def main() -> None:
+    """Entry point for the experiment runner."""
+    args = parse_args()
+
+    # Output directory
+    if args.output_dir:
+        output_dir = args.output_dir
+    else:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        output_dir = os.path.join(
+            str(PROJECT_ROOT), "experiments", f"publication_{timestamp}"
+        )
+    os.makedirs(output_dir, exist_ok=True)
+
+    log = setup_logging(output_dir, f"experiment_{args.experiment}")
+
+    log.info("FORGE Experiment Runner")
+    log.info(f"  Experiment:  {args.experiment}")
+    log.info(f"  Seeds:       {QUICK_SEEDS if args.quick else args.seeds}")
+    log.info(f"  Quick mode:  {args.quick}")
+    log.info(f"  Output dir:  {output_dir}")
+    hw = _get_hw()
+    log.info(f"  Device:      {hw.device} ({hw.device_name})")
+    log.info(f"  Memory:      {hw.total_memory_gb:.1f} GB")
+    log.info(f"  Batch size:  {hw.optimal_batch_size} (auto)")
+    log.info(f"  Workers:     {hw.optimal_workers}")
+    log.info(f"  Timestamp:   {datetime.now().isoformat()}")
+    log.info("")
+
+    t0 = time.time()
+
+    experiments_to_run = []
+    if args.experiment == "all":
+        experiments_to_run = ["nb101", "ablation", "nb201", "nb301", "transnas", "ensemble", "diagnostics"]
+    else:
+        experiments_to_run = [args.experiment]
+
+    for exp_name in experiments_to_run:
+        exp_t0 = time.time()
+
+        if exp_name == "nb101":
+            run_nb101_experiment(
+                output_dir, seeds=args.seeds, quick=args.quick, logger=log,
+            )
+        elif exp_name == "ablation":
+            run_ablation_experiment(
+                output_dir, seeds=args.seeds, quick=args.quick, logger=log,
+            )
+        elif exp_name == "nb201":
+            run_nb201_experiment(
+                output_dir, seeds=args.seeds, quick=args.quick, logger=log,
+            )
+        elif exp_name == "ensemble":
+            run_ensemble_experiment(
+                output_dir, seeds=args.seeds, quick=args.quick, logger=log,
+            )
+        elif exp_name == "diagnostics":
+            run_diagnostics_experiment(
+                output_dir, seeds=args.seeds, quick=args.quick, logger=log,
+            )
+        elif exp_name == "nb301":
+            run_nb301_experiment(
+                output_dir, seeds=args.seeds, quick=args.quick, logger=log,
+            )
+        elif exp_name == "transnas":
+            run_transnas_experiment(
+                output_dir, seeds=args.seeds, quick=args.quick, logger=log,
+            )
+
+        elapsed = time.time() - exp_t0
+        log.info(f"Experiment '{exp_name}' completed in {elapsed/60:.1f} minutes.")
+
+    # Generate all publication materials
+    log.info("")
+    generate_all_publications(output_dir, logger=log)
+
+    total_elapsed = time.time() - t0
+    log.info("")
+    log.info(f"All done. Total time: {total_elapsed/3600:.2f} hours.")
+    log.info(f"Results directory: {output_dir}")
+
+
+if __name__ == "__main__":
     main()

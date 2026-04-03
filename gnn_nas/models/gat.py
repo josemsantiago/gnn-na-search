@@ -10,10 +10,10 @@ Reference: Veličković et al., "Graph Attention Networks" (ICLR 2018)
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch_geometric.nn import GATConv, global_mean_pool, global_add_pool, global_max_pool
-from torch_geometric.data import Data, Batch
+from torch_geometric.nn import GATConv
+from torch_geometric.data import Data
 
-from gnn_nas.models.base import BaseGNNPredictor, MLPHead, GlobalAttentionPooling
+from gnn_nas.models.base import BaseGNNPredictor, MLPHead
 
 
 class GATPredictor(BaseGNNPredictor):
@@ -55,23 +55,32 @@ class GATPredictor(BaseGNNPredictor):
             attention_dim: Attention dimension for global pooling
             output_hidden_dims: Hidden dimensions for output MLP
         """
-        super().__init__(input_dim, hidden_dim, output_dim, num_layers, dropout)
+        super().__init__(
+            input_dim, hidden_dim, output_dim, num_layers, dropout,
+            pooling=pooling, attention_dim=attention_dim,
+        )
 
         self.num_heads = num_heads
         self.concat_heads = concat_heads
         self.attention_dropout = attention_dropout
-        self.pooling_method = pooling
 
         if output_hidden_dims is None:
             output_hidden_dims = [256, 128, 64]
 
-        # Calculate effective hidden dimension
+        # Calculate per-head and effective output dimensions.
+        # GATConv behavior:
+        #   concat=True  -> output dim = head_dim * num_heads
+        #   concat=False -> output dim = head_dim (averaged across heads)
+        # We want the effective output to always equal hidden_dim.
         if concat_heads:
-            # When concatenating, each head has hidden_dim // num_heads dimensions
             head_dim = hidden_dim // num_heads
-            self.effective_hidden = hidden_dim
+            if head_dim * num_heads != hidden_dim:
+                raise ValueError(
+                    f"hidden_dim ({hidden_dim}) must be divisible by "
+                    f"num_heads ({num_heads}) when concat_heads=True"
+                )
+            self.effective_hidden = head_dim * num_heads  # == hidden_dim
         else:
-            # When averaging, each head has hidden_dim dimensions
             head_dim = hidden_dim
             self.effective_hidden = hidden_dim
 
@@ -88,15 +97,8 @@ class GATPredictor(BaseGNNPredictor):
         self.batch_norms = nn.ModuleList()
 
         for i in range(num_layers):
-            if i == 0:
-                # First layer
-                in_channels = self.effective_hidden
-            else:
-                in_channels = self.effective_hidden
-
-            # GAT layer
             gat_conv = GATConv(
-                in_channels=in_channels,
+                in_channels=self.effective_hidden,
                 out_channels=head_dim,
                 heads=num_heads,
                 concat=concat_heads,
@@ -108,17 +110,8 @@ class GATPredictor(BaseGNNPredictor):
             self.gat_convs.append(gat_conv)
             self.batch_norms.append(nn.BatchNorm1d(self.effective_hidden))
 
-        # Pooling layer
-        if pooling == 'attention':
-            self.pool = GlobalAttentionPooling(self.effective_hidden, attention_dim)
-        elif pooling == 'mean':
-            self.pool = global_mean_pool
-        elif pooling == 'sum' or pooling == 'add':
-            self.pool = global_add_pool
-        elif pooling == 'max':
-            self.pool = global_max_pool
-        else:
-            raise ValueError(f"Unknown pooling method: {pooling}")
+        # Pooling layer (uses base class infrastructure)
+        self._init_pooling(self.effective_hidden)
 
         # Output MLP
         self.output_mlp = MLPHead(
@@ -171,33 +164,6 @@ class GATPredictor(BaseGNNPredictor):
         Returns:
             Predicted performance values
         """
-        # Encode nodes
         node_embeddings = self.encode(data)
-
-        # Pool to graph-level representation
-        if self.pooling_method == 'attention':
-            batch = data.batch if isinstance(data, Batch) else None
-            graph_embedding = self.pool(node_embeddings, batch)
-        else:
-            batch = data.batch if isinstance(data, Batch) else \
-                    torch.zeros(data.num_nodes, dtype=torch.long, device=data.x.device)
-            graph_embedding = self.pool(node_embeddings, batch)
-
-        # Output MLP
-        output = self.output_mlp(graph_embedding)
-
-        return output
-
-    def get_embeddings(self, data: Data) -> torch.Tensor:
-        """Get graph-level embeddings."""
-        node_embeddings = self.encode(data)
-
-        if self.pooling_method == 'attention':
-            batch = data.batch if isinstance(data, Batch) else None
-            graph_embedding = self.pool(node_embeddings, batch)
-        else:
-            batch = data.batch if isinstance(data, Batch) else \
-                    torch.zeros(data.num_nodes, dtype=torch.long, device=data.x.device)
-            graph_embedding = self.pool(node_embeddings, batch)
-
-        return graph_embedding
+        graph_embedding = self._pool_graph(node_embeddings, data)
+        return self.output_mlp(graph_embedding)

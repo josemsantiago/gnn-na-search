@@ -1,6 +1,6 @@
 # NAS-Bench-101 dataset configuration
 name: nasbench101
-dataset_path: data/raw/nasbench_only108.tfrecord
+dataset_path: data/raw/nb101/nasbench_only108.tfrecord
 
 # Data split
 split:

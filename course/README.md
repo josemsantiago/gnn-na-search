@@ -1,171 +1,41 @@
-# GNN-NAS Foundations Course
+# Understanding FORGE: A Complete Course
 
-## A Complete Guide to Understanding Graph Neural Networks for Neural Architecture Search
+**From Zero to Neural Architecture Performance Prediction**
 
-**Author**: Jose Santiago Echevarria
-**Version**: 1.0
-**Prerequisites**: Basic mathematics (algebra, calculus concepts), basic programming, basic algorithms
+This course takes you from having no knowledge of the area to fully understanding the FORGE framework — what it does, why it works, and how every piece fits together. Each module builds on the previous one. No prior knowledge of graph neural networks, neural architecture search, or information theory is assumed.
 
----
+## Prerequisites
 
-## Course Overview
-
-This course provides a comprehensive foundation for understanding Graph Neural Network-based Neural Architecture Search (GNN-NAS). Starting from fundamental concepts, we build up to the cutting-edge techniques used in this project.
-
-### Who Is This For?
-
-- Computer science students wanting to understand modern ML research
-- Software engineers transitioning to machine learning
-- Researchers new to graph-based methods
-- Anyone curious about automated machine learning
-
-### What You'll Learn
-
-By the end of this course, you will understand:
-
-1. How graphs mathematically represent structures and relationships
-2. How neural networks learn from data
-3. How Graph Neural Networks process graph-structured data
-4. How Neural Architecture Search automates ML model design
-5. How topological features capture structural patterns
-6. How spectral methods reveal hidden graph properties
-7. How information theory quantifies knowledge and uncertainty
-8. How all these concepts combine in state-of-the-art NAS systems
-
----
+- Basic Python programming
+- Basic calculus (derivatives, chain rule)
+- Basic linear algebra (matrix multiplication, eigenvalues — we'll review)
+- Curiosity
 
 ## Course Structure
 
-### Part I: Foundations (Modules 1-3)
-Build the mathematical and computational foundations.
-
-| Module | Title | Topics |
-|--------|-------|--------|
-| 1 | Graph Theory Fundamentals | Vertices, edges, paths, DAGs, adjacency matrices |
-| 2 | Linear Algebra for Graphs | Matrices, eigenvalues, Laplacians |
-| 3 | Neural Networks Basics | Perceptrons, backpropagation, deep learning |
-
-### Part II: Core Concepts (Modules 4-5)
-Understand the main technologies.
-
-| Module | Title | Topics |
-|--------|-------|--------|
-| 4 | Graph Neural Networks | Message passing, GCN, GAT, GIN |
-| 5 | Neural Architecture Search | Search spaces, evaluation, optimization |
-
-### Part III: Advanced Theory (Modules 6-8)
-Master the theoretical innovations.
-
-| Module | Title | Topics |
-|--------|-------|--------|
-| 6 | Topological Data Analysis | Homology, Betti numbers, persistence |
-| 7 | Spectral Graph Theory | Laplacian spectrum, Fiedler value, Cheeger constant |
-| 8 | Information Theory | Entropy, mutual information, information bottleneck |
-
-### Part IV: Integration (Module 9)
-Bring everything together.
-
-| Module | Title | Topics |
-|--------|-------|--------|
-| 9 | Advanced Topics & Integration | NTK theory, ranking losses, UART framework |
-
----
+| Module | Topic | You'll Understand |
+|--------|-------|-------------------|
+| [01](01_what_is_nas.md) | What is Neural Architecture Search? | Why this problem matters |
+| [02](02_graphs_everywhere.md) | Graphs and Why They Matter | How to represent architectures as graphs |
+| [03](03_graph_neural_networks.md) | Graph Neural Networks from Scratch | How GNNs process graph data |
+| [04](04_message_passing.md) | Message Passing Deep Dive | The computation inside every GNN layer |
+| [05](05_gating_and_attention.md) | Gating, Attention, and Why Operations Matter | How to make GNNs operation-aware |
+| [06](06_gates_architecture.md) | GATES: The State of the Art | What we're building on |
+| [07](07_foi_and_forge.md) | FOI and FORGE: Our First Framework | Our pair-conditioned gating innovation |
+| [08](08_the_adaptation_problem.md) | The Adaptation Problem | Why fixed models fail and what to do |
+| [09](09_afoi_the_solution.md) | AFOI: The Adaptive Gate | Our core innovation, step by step |
+| [10](10_putting_it_together.md) | Putting It All Together | The complete FORGE system |
+| [11](11_experiments_and_results.md) | Reading the Experiments | How to interpret our results |
+| [12](12_whats_next.md) | What's Next | Open problems and future directions |
 
 ## How to Use This Course
 
-### Recommended Path
+- **Read in order.** Each module assumes you've read the previous ones.
+- **Run the code.** Each module includes code snippets you can try.
+- **Ask why.** If something doesn't make sense, the answer is usually in the previous module.
 
-1. **Complete beginner**: Start from Module 1, proceed sequentially
-2. **Know basic ML**: Start from Module 4
-3. **Know GNNs**: Start from Module 5 or 6
-4. **Reference use**: Jump to specific modules as needed
-
-### Each Module Contains
-
-- **Conceptual explanations** with intuitive examples
-- **Mathematical formulations** with step-by-step derivations
-- **Code examples** showing practical implementations
-- **Exercises** to test your understanding
-- **Connections** to the GNN-NAS project
-
-### Time Estimate
-
-| Part | Modules | Estimated Time |
-|------|---------|----------------|
-| Foundations | 1-3 | 6-8 hours |
-| Core Concepts | 4-5 | 4-6 hours |
-| Advanced Theory | 6-8 | 8-10 hours |
-| Integration | 9 | 3-4 hours |
-| **Total** | **1-9** | **21-28 hours** |
+**Estimated time:** 8-12 hours for the full course, or ~1 hour per module.
 
 ---
 
-## Quick Reference: Key Concepts
-
-### Symbols Used Throughout
-
-| Symbol | Meaning |
-|--------|---------|
-| G = (V, E) | Graph with vertices V and edges E |
-| A | Adjacency matrix |
-| D | Degree matrix |
-| L | Graph Laplacian (L = D - A) |
-| λᵢ | Eigenvalue |
-| h | Node feature/embedding |
-| θ | Model parameters |
-| ∇ | Gradient operator |
-
-### Key Equations Preview
-
-**Graph Laplacian**:
-```
-L = D - A
-```
-
-**GNN Message Passing**:
-```
-h_v^(k+1) = UPDATE(h_v^(k), AGGREGATE({h_u^(k) : u ∈ N(v)}))
-```
-
-**Betti Numbers**:
-```
-β₀ = connected components
-β₁ = independent cycles
-```
-
-**Spectral Gap**:
-```
-γ = λₙ - λ₂
-```
-
----
-
-## Getting Started
-
-Begin with [Module 1: Graph Theory Fundamentals](modules/01_graph_theory.md)
-
-Or, if you prefer, browse the [Examples](examples/) directory for hands-on code.
-
----
-
-## Project Connection
-
-Throughout this course, we'll reference how each concept applies to the GNN-NAS project:
-
-```
-gnn-na-search/
-├── gnn_nas/
-│   ├── data/
-│   │   ├── graph_converter.py      ← Module 1 concepts
-│   │   └── advanced_features.py    ← Modules 6, 7, 8 concepts
-│   ├── models/
-│   │   ├── gin.py                  ← Module 4 concepts
-│   │   └── multiscale_gin.py       ← Module 4, 9 concepts
-│   └── training/
-│       └── losses.py               ← Module 9 concepts
-└── course/                         ← You are here!
-```
-
----
-
-*Let's begin the journey into Graph Neural Networks for Neural Architecture Search!*
+*Author: Jose Santiago Echevarria*

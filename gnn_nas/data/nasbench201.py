@@ -183,10 +183,7 @@ class NASBench201API:
             NASBench201Architecture with all information
         """
         if index < 0 or index >= self.TOTAL_ARCHITECTURES:
-            raise DataValidationError(
-                field='arch_index',
-                value=index,
-                constraint=f"Must be between 0 and {self.TOTAL_ARCHITECTURES - 1}",
+            raise DataValidationError(message=f'Architecture index {index} out of range', field='arch_index', actual=index, expected=f"Must be between 0 and {self.TOTAL_ARCHITECTURES - 1}",
             )
 
         # Check cache
@@ -233,7 +230,7 @@ class NASBench201API:
 
         except Exception as e:
             raise ArchitectureProcessingError(
-                arch_id=str(index),
+                arch_hash=str(index),
                 message=f"Failed to load architecture {index}: {e}",
             )
 
@@ -426,7 +423,7 @@ class NASBench201GraphConverter:
 
         if len(operations) != len(self.EDGE_CONNECTIONS):
             raise ArchitectureProcessingError(
-                arch_id=str(operations),
+                arch_hash=str(operations),
                 message=f"Expected {len(self.EDGE_CONNECTIONS)} operations, got {len(operations)}",
             )
 
@@ -692,9 +689,14 @@ class NASBench201Dataset(InMemoryDataset):
 
         logger.info(f"Accuracy stats: mean={mean_accuracy:.4f}, std={std_accuracy:.4f}")
 
-        # Z-score normalize targets
-        for data in data_list:
-            data.y = (data.y - mean_accuracy) / std_accuracy
+        # Z-score normalize targets (with safety check for near-zero std)
+        if std_accuracy > 1e-8:
+            for data in data_list:
+                data.y = (data.y - mean_accuracy) / std_accuracy
+        else:
+            logger.warning("Target std near zero in NAS-Bench-201, keeping unnormalized")
+            for data in data_list:
+                data.y = data.y - mean_accuracy
 
         # Create splits
         n_samples = len(data_list)

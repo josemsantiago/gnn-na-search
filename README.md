@@ -145,66 +145,105 @@ This protocol is applied identically to all 10 models. The only differences betw
 
 ## Installation
 
+### Step 1: Environment
+
 ```bash
-# Clone and create virtual environment
 git clone https://github.com/josemsantiago/gnn-na-search.git
 cd gnn-na-search
 python3.11 -m venv .venv
 source .venv/bin/activate
+```
 
-# Install PyTorch (MPS/CUDA auto-detected)
+### Step 2: PyTorch + PyG
+
+```bash
+# PyTorch (auto-detects CUDA/MPS/CPU)
 pip install torch torchvision torchaudio
 
-# Install PyG extensions
+# PyTorch Geometric + extensions
 pip install torch-geometric
 pip install torch-scatter torch-sparse torch-cluster \
     -f https://data.pyg.org/whl/torch-$(python -c "import torch; print(torch.__version__)")+cpu.html
+```
 
-# Install all dependencies
-pip install -e ".[dev]"
+### Step 3: FORGE + Dependencies
 
-# NAS-Bench-101 reader (from GitHub, not PyPI)
+```bash
+# Core package + all benchmark dependencies + dev tools
+pip install -e ".[dev,benchmarks]"
+```
+
+This installs all pip-available dependencies including TensorFlow (for NB-101 tfrecord reading), NATS-Bench, NB-301 surrogate, and test tools.
+
+### Step 4: Git-Only Dependencies
+
+These packages are not on PyPI and must be installed from GitHub:
+
+```bash
+# NAS-Bench-101 reader
 pip install git+https://github.com/google-research/nasbench.git
 
-# NAS-Bench-301 setup (fix ConfigSpace compatibility)
-pip install nasbench301 ConfigSpace pathvalidate IPython lightgbm
-python scripts/setup_nb301.py
-
-# TransNAS-Bench-101 (clone to vendor/)
+# TransNAS-Bench-101 API (cloned to vendor/)
 mkdir -p vendor && cd vendor
 git clone --depth 1 https://github.com/yawen-d/TransNASBench.git
 cd ..
 ```
 
-### Data Setup
+### Step 5: NAS-Bench-301 ConfigSpace Fix
+
+NB-301 requires a one-time patch for ConfigSpace 1.x compatibility:
 
 ```bash
-# NAS-Bench-101: download nasbench_only108.tfrecord (~500MB)
-mkdir -p data/raw/nb101
-# Place nasbench_only108.tfrecord in data/raw/nb101/
-
-# NAS-Bench-201: download NATS-tss-v1_0-3ffb9-simple.tar (~1GB)
-mkdir -p data/raw/nb201
-# Place NATS-tss-v1_0-3ffb9-simple.tar in data/raw/nb201/
-
-# NAS-Bench-301: models auto-downloaded by setup_nb301.py
-# Or manually: python -c "from nasbench301 import download_models; download_models('1.0', download_dir='data/raw')"
-# Then: mv data/raw/nb_models_1.0 data/raw/nb301
-
-# TransNAS-Bench-101: download from Google Drive (~100MB)
-mkdir -p data/raw/transnas
-# https://drive.google.com/drive/folders/1HlLr2ihZX_ZuV3lJX_4i7q4w-ZBdhJ6o
-# Place transnas-bench_v10141024.pth in data/raw/transnas/
+python scripts/setup_nb301.py
 ```
 
-### Requirements
+### Step 6: Benchmark Data
 
-- Python 3.11+ (recommended) or 3.8+
-- PyTorch 2.0+ (MPS, CUDA, or CPU)
-- PyTorch Geometric 2.3+
-- torch-scatter, torch-sparse, torch-cluster
-- TensorFlow 2.x (for NAS-Bench-101 data loading only)
-- See `requirements.txt` for complete list
+```bash
+# Create data directories
+mkdir -p data/raw/{nb101,nb201,nb301,transnas}
+
+# NAS-Bench-101 (~500MB): download nasbench_only108.tfrecord
+# Source: https://storage.googleapis.com/nasbench/nasbench_only108.tfrecord
+# Place in: data/raw/nb101/nasbench_only108.tfrecord
+
+# NAS-Bench-201 (~1GB): download NATS-tss-v1_0-3ffb9-simple
+# Source: https://drive.google.com/file/d/17_saCsj_krKjlCBLOJEpNtzPXArMCqxU
+# Place in: data/raw/nb201/
+
+# NAS-Bench-301: auto-downloaded by setup_nb301.py (Step 5)
+# Or manually: python -c "from nasbench301 import download_models; download_models('1.0', download_dir='data/raw/nb301')"
+
+# TransNAS-Bench-101 (~100MB):
+# Source: https://drive.google.com/drive/folders/1HlLr2ihZX_ZuV3lJX_4i7q4w-ZBdhJ6o
+# Place: data/raw/transnas/transnas-bench_v10141024.pth
+```
+
+### Step 7: Verify
+
+```bash
+# Run test suite (should pass 183 tests)
+pytest tests/ -q
+
+# Verify hardware detection
+python -c "from gnn_nas.utils.device import detect_hardware, print_hardware_summary; print_hardware_summary(detect_hardware())"
+
+# Quick experiment validation (2 seeds, ~1-2 hours)
+python scripts/run_experiments.py --experiment all --quick
+```
+
+### Requirements Summary
+
+| Component | Version | Purpose |
+|-----------|---------|---------|
+| Python | 3.11+ (recommended), 3.8+ minimum | Runtime |
+| PyTorch | 2.0+ | Deep learning backend (MPS/CUDA/CPU) |
+| PyTorch Geometric | 2.3+ | Graph neural network operations |
+| torch-scatter, torch-sparse, torch-cluster | Latest | PyG C++ extensions |
+| TensorFlow | 2.x | NAS-Bench-101 tfrecord reading only |
+| NATS-Bench | 1.8+ | NAS-Bench-201 API |
+| nasbench301 | 0.3+ | NAS-Bench-301 surrogate |
+| See `requirements.txt` | | Full dependency list |
 
 ---
 

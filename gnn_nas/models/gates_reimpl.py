@@ -26,7 +26,7 @@ node initialization.
 
 IMPORTANT: This file exists SOLELY for fair comparison. It is NOT our model.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import torch

@@ -37,7 +37,7 @@ Gate modes (progressive complexity):
     - NEUROMOD:     Conceptor + divisive norm + AGC signals     [Tier 3]
     - FOI:          g = sigmoid(MLP(emb_src || emb_dst))        [original]
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import math

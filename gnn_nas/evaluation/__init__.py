@@ -3,7 +3,7 @@ Evaluation utilities for NAS performance prediction.
 
 Provides baselines, publication figures, statistical tests, and uncertainty estimation.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 from gnn_nas.evaluation.baselines import (

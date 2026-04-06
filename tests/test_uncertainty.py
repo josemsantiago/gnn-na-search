@@ -3,7 +3,7 @@ Tests for uncertainty quantification module.
 
 Tests MC Dropout, ensemble methods, and calibration utilities.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import pytest

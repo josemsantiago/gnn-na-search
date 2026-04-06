@@ -5,7 +5,7 @@ This module provides a comprehensive exception hierarchy for the GNN-NAS project
 enabling precise error handling, better debugging, and improved user feedback.
 All exceptions include detailed context to aid in troubleshooting.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 
 Exception Hierarchy:
     GNNNASException (base)

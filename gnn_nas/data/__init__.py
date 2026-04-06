@@ -8,7 +8,7 @@ Supports:
 - TransNAS-Bench-101: 4,096 architectures, 7 tasks, cross-task transfer
 - Advanced features: topological, spectral, information-theoretic
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 from gnn_nas.data.graph_converter import ArchitectureGraph, architecture_to_graph

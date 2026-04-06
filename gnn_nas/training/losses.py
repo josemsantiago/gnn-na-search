@@ -7,7 +7,7 @@ This module implements advanced loss functions including:
 3. Pairwise Ranking Loss - Margin-based ranking
 4. NDCG Loss - Differentiable NDCG
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import torch

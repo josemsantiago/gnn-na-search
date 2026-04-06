@@ -3,7 +3,7 @@ Tests for the custom exception hierarchy.
 
 Tests exception creation, error aggregation, and proper error messages.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import pytest

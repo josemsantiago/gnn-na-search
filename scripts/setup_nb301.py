@@ -14,7 +14,7 @@ requires these bounds. This script:
 Run this ONCE after installing nasbench301:
     python scripts/setup_nb301.py
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import json

@@ -12,7 +12,7 @@ Also includes: FOIPredictor (FOI v1, non-adaptive reference), GATESPredictor
 
 Supports: NAS-Bench-101, NAS-Bench-201, and extensible to other benchmarks.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import os
@@ -27,7 +27,7 @@ warnings.filterwarnings('ignore', category=DeprecationWarning, module='google.pr
 os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '3')
 
 __version__ = "2.0.0"
-__author__ = "Jose Santiago Echevarria"
+__author__ = "Anonymous"
 
 # Constants
 from gnn_nas.constants import (

@@ -19,7 +19,7 @@ Theoretical justification:
 
     Empirically: +0.011 KT on NAS-Bench-101 at N=423 (5 seeds).
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import torch

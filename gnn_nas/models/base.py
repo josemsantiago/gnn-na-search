@@ -4,7 +4,7 @@ Base GNN predictor class with common functionality.
 This module provides the abstract base class for all GNN-based performance
 predictors, along with shared components like pooling layers and MLP heads.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import torch

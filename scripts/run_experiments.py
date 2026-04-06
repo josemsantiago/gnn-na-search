@@ -33,7 +33,7 @@ Usage
     python scripts/run_experiments.py --experiment all      # All experiments
     python scripts/run_experiments.py --experiment all --quick  # Quick validation
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ from gnn_nas.utils.device import get_device, set_seed, detect_hardware, print_ha
 from gnn_nas.data.graph_converter import ArchitectureGraph
 
 # Models that require virtual node preprocessing (input_dim=6, num_ops=6)
-VN_MODELS = {"AFOI_VN", "GATES_VN"}
+VN_MODELS = {"AFOI_VN", "GATES_VN", "GATES_OFFICIAL_VN"}
 
 # Cache hardware profile (detected once, reused)
 _CACHED_HW = None
@@ -155,13 +155,19 @@ QUICK_FRACTIONS = [0.005, 0.01]  # 0.5% and 1% only
 QUICK_NB201_SIZES = [50, 200]
 
 # Training hyper-parameters — unified protocol
-# Full-batch, fixed epochs, Adam + cosine annealing: matches the community
-# standard from NASLib (White et al., NeurIPS 2021) and most NAS predictors.
+# Fixed epochs, Adam + cosine annealing: matches the community standard from
+# NASLib (White et al., NeurIPS 2021) and most NAS predictors.
 # No early stopping, no validation split — all N samples train.
 # Cosine annealing provides implicit regularization, applied uniformly to all models.
 MAX_EPOCHS = 100
 LR = 0.001
 WEIGHT_DECAY = 0.0  # no weight decay for unified protocol
+
+# Batch size: full-batch for N <= MAX_BATCH_SIZE, capped for larger fractions.
+# Full-batch at fractions 0.05%-1% (N <= 4,236). For 5% and 10% (N up to 42,362),
+# capped at 4,236 to maintain consistent gradient statistics per optimization step.
+# This cap is 8x larger than GATES's published batch_size=512 (Ning et al., 2020).
+MAX_BATCH_SIZE = 4236
 
 
 # ===================================================================
@@ -478,18 +484,18 @@ def train_gnn_model(
     weight_decay: float = WEIGHT_DECAY,
 ) -> nn.Module:
     """
-    Train a GNN model with fixed-epoch full-batch protocol.
+    Train a GNN model under the unified protocol.
 
     Unified protocol for fair comparison across all models:
-    - Full-batch training (all N samples per gradient step)
-    - Fixed number of epochs (no early stopping)
-    - Adam optimizer with cosine annealing LR
+    - Batch size: min(N, 4236) — full-batch for N ≤ 4,236, capped for larger
+    - 100 fixed epochs (no early stopping)
+    - Adam optimizer with cosine annealing LR (T_max=100)
     - No validation split — all N samples used for training
 
-    This matches the community standard from NASLib (White et al.,
-    NeurIPS 2021) and most NAS predictor papers. Cosine annealing
-    provides implicit regularization and is applied uniformly to all
-    models — no architecture is advantaged.
+    Matches the community standard from NASLib (White et al., NeurIPS 2021).
+    Cosine annealing provides implicit regularization, applied uniformly to
+    all models. The batch cap (4,236) is 8× GATES's published 512 and
+    maintains consistent gradient statistics per optimization step.
 
     Args:
         model: PyTorch model (any predictor with standard forward interface).
@@ -510,12 +516,14 @@ def train_gnn_model(
         'persistent_workers': hw.optimal_workers > 0,
     }
 
-    # Full-batch training: ALL training samples in one gradient step.
-    # Standard for NAS predictors where N is small (100-50K).
-    # At 10% of NB-101 (~42K graphs), each graph is ~28KB, so full batch
-    # fits in ~1.2GB — well within any GPU/MPS memory.
+    # Full-batch for small N, capped for large N.
+    # Fractions 0.05%-1% (N <= 4,236): full-batch, one gradient step per epoch.
+    # Fractions 5%-10% (N > 4,236): capped at MAX_BATCH_SIZE=4,236 to maintain
+    # consistent gradient statistics per step and avoid PyG collation bottleneck.
+    # Cap is 8x larger than GATES's published batch_size=512 (Ning et al., 2020).
+    actual_bs = min(len(train_graphs), MAX_BATCH_SIZE)
     train_loader = DataLoader(
-        train_graphs, batch_size=len(train_graphs), shuffle=True, **dl_kwargs,
+        train_graphs, batch_size=actual_bs, shuffle=True, **dl_kwargs,
     )
 
     model = model.to(device)
@@ -538,6 +546,56 @@ def train_gnn_model(
             if hasattr(model, 'update_loss_signal'):
                 model.update_loss_signal(loss.item())
         scheduler.step()
+
+    model.eval()
+    return model
+
+
+def train_gnn_model_gates_official(
+    model: nn.Module,
+    train_graphs: List[Data],
+    device: torch.device,
+    loss_fn: nn.Module,
+) -> nn.Module:
+    """
+    Train GATES under its official protocol (Ning et al., ECCV 2020).
+
+    Differs from the unified protocol in two ways:
+    - 200 epochs (not 100)
+    - Flat learning rate (no cosine annealing)
+
+    This allows the dual-embedding architecture (zero-initialized node
+    embeddings) to converge, which requires more epochs with a constant
+    learning rate. Included for transparency: shows GATES at its
+    published best alongside the unified-protocol comparison.
+    """
+    hw = _get_hw()
+    dl_kwargs = {
+        'num_workers': hw.optimal_workers,
+        'pin_memory': hw.pin_memory,
+        'persistent_workers': hw.optimal_workers > 0,
+    }
+
+    # Same batch size cap as unified protocol for consistency
+    actual_bs = min(len(train_graphs), MAX_BATCH_SIZE)
+    train_loader = DataLoader(
+        train_graphs, batch_size=actual_bs, shuffle=True, **dl_kwargs,
+    )
+
+    model = model.to(device)
+    optimizer = Adam(model.parameters(), lr=0.001)  # flat lr, no scheduler
+
+    for epoch in range(1, 201):  # 200 epochs
+        model.train()
+        for batch in train_loader:
+            batch = batch.to(device)
+            optimizer.zero_grad()
+            preds = model(batch).squeeze(-1)
+            targets = batch.y.squeeze(-1)
+            loss = loss_fn(preds, targets)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
 
     model.eval()
     return model
@@ -633,21 +691,24 @@ def create_gnn_model(
             gate_mode=GateMode.SCALAR, conceptor_C=10.0,
         )
     elif model_name in ("GATES", "GATES_VN"):
-        # Official GATES: dual embedding for NB-101, unified for other benchmarks
-        is_vn = model_name == "GATES_VN"
-        if has_io_nodes:
-            # NB-101 always has exactly 3 real ops: conv1x1, conv3x3, maxpool.
-            return GATESPredictor(
-                input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-                num_layers=4, has_io_nodes=True, num_real_ops=3,
-                has_vn=is_vn, node_embed_dim=48, hid_dim=96, dropout=0.1,
-            )
-        else:
-            # NB-201/TransNAS/NB-301: all node types are operations
-            return GATESPredictor(
-                input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-                num_layers=4, has_io_nodes=False, dropout=0.1,
-            )
+        # GATES under unified protocol: generic mode (Linear projection from one-hot)
+        # for ALL benchmarks. This ensures fair comparison — every model starts from
+        # the same feature projection. The official dual-embedding architecture is
+        # tested separately as GATES_OFFICIAL with its own training protocol.
+        return GATESPredictor(
+            input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
+            num_layers=4, has_io_nodes=False, dropout=0.1,
+        )
+    elif model_name in ("GATES_OFFICIAL", "GATES_OFFICIAL_VN"):
+        # GATES under its official protocol: dual-embedding architecture
+        # matching aw_nas exactly. Trained with 200 epochs flat lr (not cosine).
+        # Included in results to show GATES at its published best.
+        is_vn = model_name == "GATES_OFFICIAL_VN"
+        return GATESPredictor(
+            input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
+            num_layers=4, has_io_nodes=True, num_real_ops=3,
+            has_vn=is_vn, node_embed_dim=48, hid_dim=96, dropout=0.1,
+        )
     elif model_name == "FOI":
         return FOIPredictor(
             input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
@@ -778,11 +839,12 @@ def run_nb101_experiment(
     log.info(f"NB101 pool size: {n_pool}")
 
     # Evolutionary comparison: each model is a design decision
-    # External baselines
     gnn_models = [
-        "GATES",   # SOTA reimplemented for fair comparison
-        "GATES_VN",       # GATES + virtual node
-        "GIN",            # Standard GNN baseline
+        "GATES",              # GATES under unified protocol (generic mode, same features as all)
+        "GATES_VN",           # GATES + virtual node (unified protocol)
+        "GATES_OFFICIAL",     # GATES under its official protocol (dual-embedding, 200ep flat lr)
+        "GATES_OFFICIAL_VN",  # GATES official + virtual node
+        "GIN",                # Standard GNN baseline
         "GAT",            # Attention-based baseline
         "GCN",            # Spectral baseline
         # Our evolution (each builds on previous)
@@ -793,6 +855,9 @@ def run_nb101_experiment(
     ]
     baseline_models = ["RF"]
     all_models = gnn_models + baseline_models
+
+    # Models that use the official GATES training protocol (200 epochs, flat lr)
+    GATES_OFFICIAL_MODELS = {"GATES_OFFICIAL", "GATES_OFFICIAL_VN"}
 
     total_runs = len(all_models) * len(fractions) * n_seeds
     completed = 0
@@ -841,9 +906,14 @@ def run_nb101_experiment(
                             model.set_n_train(train_size)
 
                         loss_fn = HingeRankingLoss(margin=0.1)
-                        model = train_gnn_model(
-                            model, train_n, device, loss_fn,
-                        )
+                        if model_name in GATES_OFFICIAL_MODELS:
+                            model = train_gnn_model_gates_official(
+                                model, train_n, device, loss_fn,
+                            )
+                        else:
+                            model = train_gnn_model(
+                                model, train_n, device, loss_fn,
+                            )
                         metrics = evaluate_gnn_model(model, test_n, device, mu, sigma)
 
                         del model
@@ -2187,7 +2257,7 @@ def _generate_table_main_nb101(results: Dict, tables_dir: str, log: logging.Logg
 
     models_order = [
         "AFOI_VN", "AFOI", "AFOI_scalar", "FOI",
-        "GATES", "GATES_VN",
+        "GATES_OFFICIAL", "GATES_OFFICIAL_VN", "GATES", "GATES_VN",
         "GIN", "GAT", "GCN", "RF",
     ]
     display_names = {
@@ -2195,8 +2265,10 @@ def _generate_table_main_nb101(results: Dict, tables_dir: str, log: logging.Logg
         "AFOI": r"FORGE (ours)",
         "AFOI_scalar": r"FORGE-scalar",
         "FOI": r"FOI-Predictor",
-        "GATES": r"GATES (reimpl)",
-        "GATES_VN": r"GATES + VN",
+        "GATES_OFFICIAL": r"GATES (official protocol)",
+        "GATES_OFFICIAL_VN": r"GATES + VN (official protocol)",
+        "GATES": r"GATES (unified protocol)",
+        "GATES_VN": r"GATES + VN (unified)",
         "GIN": "GIN",
         "GAT": "GAT",
         "GCN": "GCN",
@@ -2612,8 +2684,10 @@ def _generate_fig_sample_efficiency(
         "AFOI": "FORGE (ours)",
         "AFOI_scalar": "FORGE-scalar",
         "FOI": "FOI-Predictor",
-        "GATES": "GATES",
-        "GATES_VN": "GATES+VN",
+        "GATES_OFFICIAL": "GATES (official)",
+        "GATES_OFFICIAL_VN": "GATES+VN (official)",
+        "GATES": "GATES (unified)",
+        "GATES_VN": "GATES+VN (unified)",
         "GIN": "GIN",
         "GAT": "GAT",
         "GCN": "GCN",

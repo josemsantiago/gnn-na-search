@@ -7,7 +7,7 @@
 
 A self-tuning graph neural network framework for neural architecture performance prediction. FORGE is the first predictor whose gate complexity adapts automatically to available training data, unifying insights from signal processing, shrinkage estimation, and reservoir computing into a single, theoretically grounded architecture.
 
-**Author:** Jose Santiago Echevarria
+**Author:** Anonymous
 
 ---
 
@@ -133,7 +133,7 @@ All models are trained under a unified protocol matching the community standard 
 | Optimizer | Adam (lr=0.001) | Standard for GNN predictors |
 | Scheduler | Cosine annealing (T_max=100) | Implicit regularization without early stopping (Smith & Le, 2018) |
 | Epochs | 100 (fixed) | No early stopping; all models see the same number of updates |
-| Batch size | Full-batch | All training samples in one batch |
+| Batch size | min(N, 4236) | Full-batch for N ≤ 4,236; capped for larger fractions (8× GATES's 512) |
 | Loss | Hinge ranking loss (margin=0.1) | Optimizes ranking directly (Ji et al., 2025) |
 | Weight decay | 0.0 | Cosine annealing provides sufficient regularization |
 | Validation split | None | All N samples are used for training |
@@ -148,7 +148,7 @@ This protocol is applied identically to all 10 models. The only differences betw
 ### Step 1: Environment
 
 ```bash
-git clone https://github.com/josemsantiago/gnn-na-search.git
+git clone https://github.com/anonymous/gnn-na-search.git
 cd gnn-na-search
 python3.11 -m venv .venv
 source .venv/bin/activate
@@ -504,7 +504,7 @@ pytest tests/ -v
 @article{echevarria2026forge,
   title={FORGE: Adaptive Factorized Operation Interaction for
          Neural Architecture Performance Prediction},
-  author={Echevarria, Jose Santiago},
+  author={Anonymous},
   year={2026}
 }
 ```

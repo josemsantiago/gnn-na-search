@@ -17,7 +17,7 @@ for each selected operation and connecting via the DARTS dataflow edges.
 Reference: Zela et al., "NAS-Bench-301 and the Case for Surrogate
 Benchmarks for Neural Architecture Search" (2022).
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import logging

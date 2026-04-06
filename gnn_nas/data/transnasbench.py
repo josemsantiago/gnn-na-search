@@ -13,7 +13,7 @@ TransNAS-Bench-101 is a tabular benchmark evaluating architectures across
 Reference: Duan et al., "TransNAS-Bench-101: Improving Transferability
 and Generalizability of Cross-Task Neural Architecture Search" (CVPR 2021).
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import logging

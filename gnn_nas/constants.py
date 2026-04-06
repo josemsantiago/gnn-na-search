@@ -5,7 +5,7 @@ This module provides a single source of truth for all constants used throughout
 the GNN-NAS codebase. Centralizing these values ensures consistency, makes
 experimentation easier, and improves code maintainability.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 from typing import Dict, List, Tuple, Any
@@ -421,7 +421,7 @@ class ErrorMessages:
 # =============================================================================
 
 VERSION: str = "0.3.0"
-AUTHOR: str = "Jose Santiago Echevarria"
+AUTHOR: str = "Anonymous"
 LICENSE: str = "MIT"
 
 

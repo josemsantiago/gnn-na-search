@@ -37,7 +37,7 @@ Results:
     NAS-Bench-101 (N=1000): KT 0.679 (+0.052 over GIN baseline)
     NAS-Bench-201 CIFAR-10 (N=500): KT 0.689 (+0.046 over GIN)
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import torch

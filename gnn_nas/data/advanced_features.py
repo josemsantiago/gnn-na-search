@@ -7,7 +7,7 @@ This module implements cutting-edge feature extraction techniques based on:
 3. Information Theory (Graph Entropy, Mutual Information)
 4. Neural Tangent Kernel approximations
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import numpy as np
@@ -724,7 +724,7 @@ class BiologicalFeatureExtractor:
         - Yan et al., "Network control principles predict neuron function in C. elegans" (Nature, 2017)
         - Schlegel et al., "Network statistics of Drosophila connectome" (Nature, 2024)
 
-    Author: Jose Santiago Echevarria
+    Author: Anonymous
     """
 
     def compute_effective_resistance(self, adjacency_matrix: np.ndarray) -> np.ndarray:
@@ -1407,7 +1407,7 @@ class UnifiedFeatureExtractor:
     Unified feature extractor combining all advanced feature types.
 
     Implements the Unified Architecture Representation Theory (UART)
-    proposed by Jose Santiago Echevarria.
+    proposed by the authors.
     """
 
     def __init__(self,

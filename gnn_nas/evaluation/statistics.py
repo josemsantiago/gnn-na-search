@@ -4,7 +4,7 @@ Statistical utilities for publication-quality results.
 Provides bootstrap confidence intervals, hypothesis testing with
 multiple-comparison correction, and formatted summary strings.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import numpy as np

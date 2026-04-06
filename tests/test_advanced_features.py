@@ -2,7 +2,7 @@
 Comprehensive tests for advanced feature extraction.
 
 Tests topological, spectral, information-theoretic, and NTK features.
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import pytest

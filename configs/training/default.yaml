@@ -1,7 +1,7 @@
 # Training configuration
 # Unified protocol matching community standard
 # (White et al., NeurIPS 2021; NASLib):
-# - 100 fixed epochs, full-batch, Adam lr=0.001 (no weight decay)
+# - 100 fixed epochs, batch_size=min(N, 4236), Adam lr=0.001 (no weight decay)
 # - Cosine annealing LR schedule (T_max=100)
 # - Hinge ranking loss (margin=0.1)
 # - Gradient clipping (max_norm=1.0)
@@ -21,7 +21,7 @@ scheduler:
 
 # Training parameters
 epochs: 80
-batch_size: full  # Full-batch training (all samples per step)
+batch_size: 4236  # min(N, 4236): full-batch for small N, capped for large
 num_workers: 4
 early_stopping:
   enabled: false

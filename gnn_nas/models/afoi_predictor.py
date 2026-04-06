@@ -17,7 +17,7 @@ The model's effective complexity is controlled by:
     - Training dynamics: running statistics (conceptor/neuromod) accumulate
       during training, providing per-dimension adaptation
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 from typing import Any, Dict

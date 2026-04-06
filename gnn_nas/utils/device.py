@@ -15,7 +15,7 @@ Supports:
 
 Cross-platform: works on macOS, Linux, and Windows without modification.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import os

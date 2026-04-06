@@ -16,7 +16,7 @@ This module enables:
 Reference: Dong & Yang, "NAS-Bench-201: Extending the Scope of Reproducible
 Neural Architecture Search" (ICLR 2020)
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import os

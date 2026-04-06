@@ -27,7 +27,7 @@ Usage
     python scripts/run_additional_analyses.py --results-dir experiments/publication_XXXXXX --analysis timing
     python scripts/run_additional_analyses.py --results-dir experiments/publication_XXXXXX --analysis all
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 from __future__ import annotations

@@ -5,7 +5,7 @@ A self-tuning graph neural network framework for neural architecture
 performance prediction with adaptive pair-conditioned gating grounded
 in Wiener/Tikhonov shrinkage estimation.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 from setuptools import setup, find_packages
@@ -38,14 +38,14 @@ install_requires = [
 setup(
     name="forge-nas",
     version="2.1.0",
-    author="Jose Santiago Echevarria",
+    author="Anonymous",
     description=(
         "FORGE: Adaptive Factorized Operation Interaction for "
         "Neural Architecture Performance Prediction"
     ),
     long_description=long_description,
     long_description_content_type="text/markdown",
-    url="https://github.com/josemsantiago/gnn-na-search",
+    url="",
     packages=find_packages(),
     classifiers=[
         "Development Status :: 4 - Beta",

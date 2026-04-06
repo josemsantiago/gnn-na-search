@@ -5,7 +5,7 @@ These baselines use flat feature vectors extracted from architecture graphs
 and predict performance using classical ML models (Random Forest, XGBoost, MLP).
 They serve as comparison points to evaluate the value of GNN-based predictors.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import numpy as np

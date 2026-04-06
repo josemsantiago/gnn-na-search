@@ -15,7 +15,7 @@ Utilities:
     FOILayer        — Factorized operation interaction layer (used by FOIPredictor)
     add_virtual_node — Virtual node graph augmentation
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 from gnn_nas.models.afoi_predictor import AFOIPredictor

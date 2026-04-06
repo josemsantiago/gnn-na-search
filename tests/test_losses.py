@@ -3,7 +3,7 @@ Comprehensive tests for novel loss functions.
 
 Tests ListMLE, PairwiseRanking, ApproxNDCG, UnifiedNAS, Curriculum,
 WeightedMSE, and HingeRanking losses.
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import pytest

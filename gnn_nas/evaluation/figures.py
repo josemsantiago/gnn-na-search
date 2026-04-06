@@ -4,7 +4,7 @@ Publication-quality figure generation for GNN-NAS experiments.
 All figures are saved at 300 DPI in both PDF and PNG formats and use
 consistent seaborn/matplotlib styling suitable for academic papers.
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import os

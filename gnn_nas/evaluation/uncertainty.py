@@ -17,7 +17,7 @@ Methods implemented:
 Reference: Gal & Ghahramani, "Dropout as a Bayesian Approximation" (ICML 2016)
 Reference: Lakshminarayanan et al., "Simple and Scalable Predictive Uncertainty" (NeurIPS 2017)
 
-Author: Jose Santiago Echevarria
+Author: Anonymous
 """
 
 import os

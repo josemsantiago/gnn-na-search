@@ -74,3 +74,20 @@ external/
 *.tfrecord
 *.pkl
 events.out.tfevents.*
+
+# Course and docs (not part of submission)
+course/
+docs/
+
+# Paper — include PDF, exclude LaTeX source and build artifacts
+paper/*.tex
+paper/*.bib
+paper/*.sty
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz

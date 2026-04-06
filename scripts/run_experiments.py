@@ -1816,23 +1816,44 @@ def run_diagnostics_experiment(
 
             ss_total = np.sum((np.array(all_accs) - grand_mean) ** 2)
 
-            # Operation variance ratio = SS_within / SS_total
-            # (within-group variance is due to operation choice, since topology is fixed)
-            op_variance_ratio = ss_within / max(ss_total, 1e-10)
+            # Standard one-way ANOVA: SS decomposition + F-test
+            # Grouping factor: topology. Within-group variation: operation choice.
+            n_groups = len(valid_groups)
+            df_between = n_groups - 1
+            df_within = n_total - n_groups
+            ms_between = ss_between / max(df_between, 1)
+            ms_within = ss_within / max(df_within, 1)
+            f_statistic = ms_between / max(ms_within, 1e-10)
+
+            # p-value from the F-distribution
+            from scipy.stats import f as f_dist
+            p_value = 1.0 - f_dist.cdf(f_statistic, df_between, df_within)
+
+            # eta-squared: proportion of variance explained by topology
+            # (1 - eta_sq) = proportion explained by operations within topology
+            eta_squared = ss_between / max(ss_total, 1e-10)
+            op_variance_ratio = 1.0 - eta_squared  # = ss_within / ss_total
 
             results["variance_decomposition"] = {
-                "n_groups": len(valid_groups),
+                "n_groups": n_groups,
                 "n_architectures": n_total,
                 "ss_total": float(ss_total),
                 "ss_within_ops": float(ss_within),
                 "ss_between_topology": float(ss_between),
+                "df_between": df_between,
+                "df_within": df_within,
+                "ms_between": float(ms_between),
+                "ms_within": float(ms_within),
+                "f_statistic": float(f_statistic),
+                "p_value": float(p_value),
+                "eta_squared_topology": float(eta_squared),
                 "operation_variance_ratio": float(op_variance_ratio),
-                "topology_variance_ratio": float(1.0 - op_variance_ratio),
                 "sanity_check_ss": float(abs(ss_within + ss_between - ss_total)),
             }
             save_results(results, results_path)
-            log.info(f"  Operation variance ratio: {op_variance_ratio:.3f}")
-            log.info(f"  Topology variance ratio: {1.0 - op_variance_ratio:.3f}")
+            log.info(f"  ANOVA: F({df_between},{df_within}) = {f_statistic:.1f}, p < {p_value:.2e}")
+            log.info(f"  Operation variance ratio (1 - eta^2): {op_variance_ratio:.3f}")
+            log.info(f"  Topology variance ratio (eta^2): {eta_squared:.3f}")
 
     log.info("Diagnostics experiment complete.")
     return results

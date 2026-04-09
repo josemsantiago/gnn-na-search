@@ -1,4 +1,4 @@
-# FORGE: Adaptive Factorized Operation Interaction
+# FORGE: Adaptive Operation-Pair Gating for GNN-Based NAS Predictors
 
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
 [![PyTorch 2.0+](https://img.shields.io/badge/PyTorch-2.0+-red.svg)](https://pytorch.org/)
@@ -13,7 +13,7 @@ A self-tuning graph neural network framework for neural architecture performance
 
 ## Key Results
 
-Controlled comparison on NAS-Bench-101 with identical data splits, training protocol, and evaluation across 10 models. GATES reimplemented from the official `aw_nas` repository (dual-embedding architecture) for fair comparison.
+Controlled comparison on NAS-Bench-101 with identical data splits, training protocol, and evaluation across 12 models. GATES reimplemented from the official `aw_nas` repository (dual-embedding architecture) for fair comparison.
 
 Kendall's tau (mean ± std) over 50 random training seeds. All differences between FORGE and baselines are statistically significant (Bonferroni-corrected Wilcoxon signed-rank tests, p < 2×10⁻⁴).
 
@@ -32,7 +32,7 @@ Kendall's tau (mean ± std) over 50 random training seeds. All differences betwe
 | GCN | .480 ± .031 | .522 ± .016 | .559 ± .007 | .569 ± .007 | Kipf & Welling ICLR 2017 |
 | Random Forest | .426 ± .024 | .469 ± .016 | .536 ± .006 | .548 ± .004 | Classical baseline |
 
-All entries: Kendall tau (mean +/- std over 50 seeds). Bold = best, underline = second. Seed-paired Wilcoxon signed-rank tests with Bonferroni correction determine statistical significance.
+All entries: Kendall's tau (mean ± std over 50 seeds). Bold = best. Seed-paired Wilcoxon signed-rank tests with Bonferroni correction determine statistical significance.
 
 ---
 
@@ -50,13 +50,13 @@ The formula is well-established in signal processing and statistics. What is nov
 
 **2. First application of reservoir conceptors to GNN message gating.** Jaeger's conceptors (2014) were developed for controlling echo state networks. We are the first to apply the conceptor formalism to GNN message passing, where it naturally solves the expressiveness-efficiency tradeoff by adapting gate complexity to the signal-to-noise ratio of available training data.
 
-**3. Principled data-dependent complexity.** The gate satisfies estimation consistency bounds from high-dimensional estimation theory (Bickel & Levina, 2008): the effective gate complexity grows at a rate inspired by minimax-optimal high-dimensional estimation theory as training data increases.
+**3. Data-dependent complexity.** The regularization scale λ(n) = C·log(d)/n is a heuristic inspired by the log(d)/n rates of Bickel & Levina (2008) for high-dimensional covariance estimation—a related but distinct setting. It is not a derived optimal rate for GNN gating, but provides a principled scaling that the learned C constant self-calibrates.
 
 ### Architectural Contributions
 
 **4. Factorized Operation Interaction (FOI).** Pre-aggregation gating conditioned on the source-destination operation pair, factorized through shared operation embeddings. Subsumes GATES' destination-only post-aggregation gating as a special case, while being more parameter-efficient than independent pair lookup tables.
 
-**5. Base + residual gate decomposition with Net2Net initialization.** The gate is decomposed into a scalar base (always active, like GATES) and a pair residual (conditionally active). The residual is initialized to zero (Chen et al., 2016), guaranteeing the model starts as a simple scalar gate and pair interactions activate only when gradient signal from the data justifies them. This provides a formal safety guarantee: the model can never do worse than its simpler starting point.
+**5. Base + residual gate decomposition with zero initialization.** The gate is decomposed into a destination-only base (always active, like GATES) and a pair residual (conditionally active). The residual's last linear layer is initialized to zero (ReZero; Bachlechner et al., 2021), ensuring the model starts functionally equivalent to destination-only gating. Pair interactions activate only as gradient signal from the data justifies them.
 
 **6. Conceptor-Wiener adaptive coefficient.** A closed-form mechanism that scales each dimension of the pair residual by the ratio of message signal power to estimation noise. With small training sets, most dimensions are suppressed (scalar-like behavior). With large training sets, most dimensions are active (full pair behavior). The transition is continuous and automatic. The shrinkage constant C is learned per layer (parameterized as $C = \exp(\log C)$, initialized at 10), so each layer and each benchmark self-calibrates without manual tuning.
 
@@ -70,7 +70,7 @@ The formula is well-established in signal processing and statistics. What is nov
 
 **10. Evolutionary model comparison.** Our experiment design compares 10 models where each represents a specific design decision. Comparing adjacent models isolates the contribution of each choice: GCN -> GIN -> GAT (standard baselines), GATES (operation-aware gating), FOI-Predictor (pair gating + bidirectional), AFOI variants (adaptive gate + VN). Every delta is attributable to one change.
 
-**11. The "less is more" finding.** Op-only features (5-dim one-hot) outperform richer 11-dim features (with degree, position, path counts) by +0.023 KT. Removing structural features forces the GNN to learn topology through message passing, which is exactly what message passing is designed to do. This finding has practical value for the NAS prediction community.
+**11. Feature simplicity.** Op-only features (5-dim one-hot) perform comparably to richer 11-dim features (with degree, position, path counts) at N=2,118 (Δ < 0.002 KT). We retain 5d op-only as default because it matches the NAS predictor convention and avoids benchmark-specific feature engineering.
 
 **12. The ~63% variance decomposition.** Within-topology variance (which includes operation effects) accounts for ~63% of total performance variance on NAS-Bench-101 (one-way ANOVA, F=13.85, p<10⁻¹⁰). This validates the focus on operation-aware gating.
 
@@ -115,12 +115,12 @@ Architecture DAG
 
 ### Adaptive Behavior
 
-| Training Size | Conceptor | Gate Behavior | Analogous To |
+| Training Size | Mean α | Active Dims (of 96) | Gate Behavior |
 |:---:|:---:|:---:|:---:|
-| N = 50 | ~0.14 | Mostly scalar, strong filtering | GATES |
-| N = 200 | ~0.52 | Mixed, partial pair signal | Intermediate |
-| N = 2000 | ~0.90 | Mostly pair-conditioned | FOI |
-| N = 50000 | ~0.99 | Full pair-conditioned | Unrestricted FOI |
+| N = 211 (0.05%) | 0.54 | 54 (56%) | Mostly scalar, strong filtering |
+| N = 423 (0.1%) | 0.67 | 67 (70%) | Mixed, partial pair signal |
+| N = 2,118 (0.5%) | 0.89 | ~96 (≈100%) | Mostly pair-conditioned |
+| N = 4,236 (1%) | 0.94 | 96 (100%) | Full pair-conditioned |
 
 The transition is continuous and automatic. No mode switching, no hyperparameter schedules.
 
@@ -135,13 +135,13 @@ All models are trained under a unified protocol matching the community standard 
 | Optimizer | Adam (lr=0.001) | Standard for GNN predictors |
 | Scheduler | Cosine annealing (T_max=100) | Implicit regularization without early stopping (Smith & Le, 2018) |
 | Epochs | 100 (fixed) | No early stopping; all models see the same number of updates |
-| Batch size | min(N, 4236) | Full-batch for N ≤ 4,236; capped for larger fractions (8× GATES's 512) |
+| Batch size | min(N, 4236) | Effectively full-batch at all training sizes used |
 | Loss | Hinge ranking loss (margin=0.1) | Optimizes ranking directly (Ji et al., 2025) |
 | Weight decay | 0.0 | Cosine annealing provides sufficient regularization |
 | Validation split | None | All N samples are used for training |
 | Evaluation | Kendall tau on held-out 10% test set | Standard ranking correlation metric |
 
-This protocol is applied identically to all 10 models. The only differences between models are their architectures. No model-specific tuning, no early stopping, no validation-based selection.
+This protocol is applied identically to all models (except GATES official which uses 200 epochs with flat lr). No model-specific tuning, no early stopping, no validation-based selection.
 
 ---
 
@@ -326,8 +326,8 @@ FORGE is evaluated on 4 NAS benchmarks spanning tabular, surrogate, and cross-ta
 |-----------|-------------|---------------|-------|-----------|
 | NAS-Bench-101 | Cell-based (5 ops, 7 nodes) | 423,624 | CIFAR-10 | Ying et al. ICML 2019 |
 | NAS-Bench-201 | Cell-based (5 ops, fixed topology) | 15,625 | CIFAR-10, CIFAR-100, ImageNet-16-120 | Dong & Yang ICLR 2020 |
-| NAS-Bench-301 | DARTS (8 ops, normal + reduction cells) | ~10^18 (surrogate) | CIFAR-10 | Siems et al. 2021 |
-| TransNAS-Bench-101 | Cell-based (macro search) | 7,352 | 7 vision tasks | Duan et al. CVPR 2021 |
+| NAS-Bench-301 | DARTS (7 ops, normal + reduction cells) | ~10^18 (surrogate) | CIFAR-10 | Siems et al. 2021 |
+| TransNAS-Bench-101 | Cell-based (macro search) | 4,096 | 7 vision tasks | Duan et al. CVPR 2021 |
 
 ---
 
@@ -445,7 +445,7 @@ gnn-na-search/
     models/
       afoi_layer.py          # Core AFOI layer (6 gate modes, learnable C per layer)
       afoi_predictor.py      # AFOI predictor (bidirectional, VN-compatible)
-      gates_reimpl.py        # Faithful GATES reimplementation (dual-embedding + generic)
+      gates_reimpl.py        # GATES reimplementation (dual-embedding + generic, 3 documented deviations)
       foi_predictor.py       # FOI v1 predictor (non-adaptive reference)
       virtual_node.py        # Virtual node graph augmentation
       gin.py, gat.py, gcn.py # Standard GNN baselines
@@ -473,20 +473,7 @@ gnn-na-search/
     run_additional_analyses.py  # Post-hoc analyses and visualizations
   tests/                     # 183 tests across 8 test files
   configs/                   # Hydra/YAML configurations
-  docs/                      # Theory, design choices, research journey
-  course/                    # Educational course (zero to expert)
 ```
-
----
-
-## Documentation
-
-| Document | Contents |
-|----------|----------|
-| [Theory](docs/FORGE_THEORY.md) | Unified derivation, formal properties, comparison with GATES |
-| [Design Choices](docs/DESIGN_CHOICES.md) | Every decision grounded in theory or experiment |
-| [Research Journey](docs/RESEARCH_JOURNEY.md) | Complete narrative of what we tried and why |
-| [Course](course/README.md) | Educational course from zero to full understanding |
 
 ---
 
@@ -516,27 +503,26 @@ pytest tests/ -v
 
 ## References
 
-1. Ning, X., et al. (2022). A Generic Graph-based Neural Architecture Encoding Scheme for Predictor-based NAS. IEEE TPAMI. (TA-GATES: Ning et al., NeurIPS 2022.)
+1. Ning, X., et al. (2023). A Generic Graph-based Neural Architecture Encoding Scheme with Multifaceted Information. IEEE TPAMI. (TA-GATES: Ning et al., NeurIPS 2022.)
 2. Wiener, N. (1949). Extrapolation, Interpolation, and Smoothing of Stationary Time Series. MIT Press.
 3. Jaeger, H. (2014). Controlling Recurrent Neural Networks by Conceptors. Jacobs University.
 4. Tikhonov, A.N. (1943). On the stability of inverse problems. Doklady Akademii Nauk SSSR.
 5. Bickel, P.J. & Levina, E. (2008). Regularized estimation of large covariance matrices. Annals of Statistics.
-6. Chen, T., Goodfellow, I., & Shlens, J. (2016). Net2Net: Accelerating Learning via Knowledge Transfer. ICLR.
+6. Bachlechner, T., et al. (2021). ReZero is All You Need: Fast Convergence at Large Depth. UAI.
 7. Gilmer, J., et al. (2017). Neural Message Passing for Quantum Chemistry. ICML.
-8. Bachlechner, T., et al. (2021). ReZero is All You Need. UAI.
-9. Hu, W., et al. (2020). Open Graph Benchmark: Datasets for Machine Learning on Graphs. NeurIPS.
-10. Xu, K., et al. (2019). How Powerful are Graph Neural Networks? ICLR.
-11. Ying, C., et al. (2019). NAS-Bench-101: Towards Reproducible Neural Architecture Search. ICML.
-12. White, C., et al. (2021). How Powerful are Performance Predictors in Neural Architecture Search? NeurIPS.
-13. White, C., et al. (2021). BANANAS: Bayesian Optimization with Neural Architectures for Neural Architecture Search. AAAI.
-14. Akhauri, Y., et al. (2024). Encodings for Prediction-based Neural Architecture Search. ICML.
-15. Kadlecova, A., et al. (2024). GRAF: Graph-based Runtime Analysis Framework for NAS. ICML.
-16. Ji, S., et al. (2025). Loss Functions for Predictor-based Neural Architecture Search. ICCV.
-17. Dong, X. & Yang, Y. (2020). NAS-Bench-201: Extending the Scope of Reproducible Neural Architecture Search. ICLR.
-18. Siems, J., et al. (2021). NAS-Bench-301 and the Case for Surrogate Benchmarks for Neural Architecture Search.
-19. Duan, Y., et al. (2021). TransNAS-Bench-101: Improving Transferability and Generalizability of Cross-Task Neural Architecture Search. CVPR.
-20. Demsar, J. (2006). Statistical Comparisons of Classifiers over Multiple Data Sets. JMLR.
-21. Smith, S. & Le, Q. (2018). A Disciplined Approach to Neural Network Hyper-Parameters: Part 1 -- Learning Rate, Batch Size, Momentum, and Weight Decay. ICLR Workshop.
+8. Hu, W., et al. (2020). Open Graph Benchmark: Datasets for Machine Learning on Graphs. NeurIPS.
+9. Xu, K., et al. (2019). How Powerful are Graph Neural Networks? ICLR.
+10. Ying, C., et al. (2019). NAS-Bench-101: Towards Reproducible Neural Architecture Search. ICML.
+11. White, C., et al. (2021). How Powerful are Performance Predictors in Neural Architecture Search? NeurIPS.
+12. White, C., et al. (2021). BANANAS: Bayesian Optimization with Neural Architectures for Neural Architecture Search. AAAI.
+13. Akhauri, Y., et al. (2024). Encodings for Prediction-based Neural Architecture Search. ICML.
+14. Kadlecova, G., et al. (2024). Surprisingly Strong Performance Prediction with Neural Graph Features. ICML.
+15. Ji, S., et al. (2025). Loss Functions for Predictor-based Neural Architecture Search. ICCV.
+16. Dong, X. & Yang, Y. (2020). NAS-Bench-201: Extending the Scope of Reproducible Neural Architecture Search. ICLR.
+17. Siems, J., et al. (2021). NAS-Bench-301 and the Case for Surrogate Benchmarks for Neural Architecture Search.
+18. Duan, Y., et al. (2021). TransNAS-Bench-101: Improving Transferability and Generalizability of Cross-Task Neural Architecture Search. CVPR.
+19. Demsar, J. (2006). Statistical Comparisons of Classifiers over Multiple Data Sets. JMLR.
+20. Smith, S. & Le, Q. (2018). A Disciplined Approach to Neural Network Hyper-Parameters. ICLR Workshop.
 
 ---
 

@@ -1,0 +1,12 @@
+{
+  "experiment": "GATES loss function comparison",
+  "train_size": 2118,
+  "n_seeds": 20,
+  "hinge_mean": 0.6257,
+  "hinge_std": 0.0115,
+  "mse_mean": 0.4463,
+  "mse_std": 0.0195,
+  "delta": 0.1795,
+  "hinge_wins": 20,
+  "note": "Hinge ranking loss (margin=0.1) dramatically outperforms MSE for GATES at N=2118 on NAS-Bench-101. Using hinge for GATES official protocol favors the baseline by +0.18 KT."
+}

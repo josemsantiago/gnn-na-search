@@ -1,0 +1,23 @@
+\begin{table}[t]
+\centering
+\caption{NAS-Bench-101 main comparison. Kendall's $\tau$ (mean $\pm$ std) across training set sizes. Best per column in \textbf{bold}.}
+\label{tab:main_nb101}
+\begin{tabular}{lcccc}
+\toprule
+Model & $N$=211 (0.05%) & $N$=423 (0.1%) & $N$=2118 (0.5%) & $N$=4236 (1%) \\
+\midrule
+FORGE + VN & 0.5715 $\pm$ 0.0143 & 0.6111 $\pm$ 0.0130 & 0.6623 $\pm$ 0.0076 & 0.6697 $\pm$ 0.0074 \\
+\textbf{FORGE (ours)} & \textbf{0.5928 $\pm$ 0.0130} & \textbf{0.6326 $\pm$ 0.0101} & \textbf{0.6744 $\pm$ 0.0058} & \textbf{0.6818 $\pm$ 0.0061} \\
+FORGE-scalar & 0.5804 $\pm$ 0.0123 & 0.6174 $\pm$ 0.0117 & 0.6591 $\pm$ 0.0079 & 0.6658 $\pm$ 0.0083 \\
+FOI-Predictor & 0.5807 $\pm$ 0.0147 & 0.6160 $\pm$ 0.0107 & 0.6560 $\pm$ 0.0070 & 0.6626 $\pm$ 0.0064 \\
+GATES (official protocol) & 0.5600 $\pm$ 0.0179 & 0.6135 $\pm$ 0.0128 & 0.6670 $\pm$ 0.0064 & 0.6739 $\pm$ 0.0080 \\
+GATES + VN (official protocol) & 0.5632 $\pm$ 0.0245 & 0.6049 $\pm$ 0.0141 & 0.6361 $\pm$ 0.0158 & 0.6423 $\pm$ 0.0094 \\
+GATES (unified protocol) & 0.5602 $\pm$ 0.0160 & 0.5927 $\pm$ 0.0153 & 0.6249 $\pm$ 0.0099 & 0.6304 $\pm$ 0.0113 \\
+GATES + VN (unified) & 0.5434 $\pm$ 0.0175 & 0.5710 $\pm$ 0.0137 & 0.5970 $\pm$ 0.0108 & 0.6010 $\pm$ 0.0109 \\
+GIN & 0.5499 $\pm$ 0.0168 & 0.5965 $\pm$ 0.0094 & 0.6563 $\pm$ 0.0049 & 0.6696 $\pm$ 0.0041 \\
+GAT & 0.4580 $\pm$ 0.0363 & 0.5117 $\pm$ 0.0355 & 0.5834 $\pm$ 0.0136 & 0.5936 $\pm$ 0.0115 \\
+GCN & 0.4802 $\pm$ 0.0306 & 0.5221 $\pm$ 0.0161 & 0.5590 $\pm$ 0.0069 & 0.5686 $\pm$ 0.0070 \\
+Random Forest & 0.4261 $\pm$ 0.0242 & 0.4685 $\pm$ 0.0164 & 0.5358 $\pm$ 0.0062 & 0.5484 $\pm$ 0.0043 \\
+\bottomrule
+\end{tabular}
+\end{table}

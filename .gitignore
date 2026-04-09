@@ -42,9 +42,13 @@ data/processed/
 data/cache/
 !data/.gitkeep
 
-# Experiments - ignore heavy files, keep results
+# Experiments - ignore heavy files, logs, and archives; keep result JSONs, tables, figures
 experiments/checkpoints/
 experiments/logs/
+experiments/**/*.log
+experiments/run.log
+experiments/archive_*/
+experiments/**/rerun_*.log
 
 # Outputs directory
 outputs/
@@ -79,15 +83,10 @@ events.out.tfevents.*
 course/
 docs/
 
-# Paper — include PDF, exclude LaTeX source and build artifacts
-paper/*.tex
-paper/*.bib
-paper/*.sty
-paper/*.aux
-paper/*.bbl
-paper/*.blg
-paper/*.log
-paper/*.out
-paper/*.fls
-paper/*.fdb_latexmk
-paper/*.synctex.gz
+# AI coding tool configs
+.claude/
+.cursor/
+.copilot/
+
+# Paper (submitted separately via OpenReview, not part of code submission)
+paper/

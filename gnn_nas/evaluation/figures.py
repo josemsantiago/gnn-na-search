@@ -107,7 +107,8 @@ def plot_sample_efficiency(
     ax.set_xscale("log")
     if title:
         ax.set_title(title)
-    ax.legend()
+    ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left', fontsize=8)
+    fig.tight_layout()
 
     _save_figure(fig, output_path)
 

@@ -1,5 +1,5 @@
 """
-GATES: Faithful Reimplementation for Fair Comparison.
+GATES: Reimplementation for Fair Comparison.
 
 Verified against the official implementation at github.com/walkerning/aw_nas:
     - aw_nas/btcs/nasbench_101.py (NasBench101FlowArchEmbedder)
@@ -7,17 +7,26 @@ Verified against the official implementation at github.com/walkerning/aw_nas:
     - examples/research/gates/nbc_flow_gcn128x4.yaml (config)
 
 Reference: Ning et al., "A Generic Graph-based Neural Architecture Encoding
-Scheme for Predictor-based NAS" (ECCV 2020, IEEE TPAMI 2022).
+Scheme for Predictor-based NAS" (ECCV 2020, IEEE TPAMI 2023).
 
 Architecture (from official source):
     1. Dual embedding system (NB-101):
-       - Node init: input_node_emb (learned) for input, zeros for others → Linear → h₀
-       - Op gating: separate embeddings for input/real-ops/output → shared across layers
+       - Node init: input_node_emb (learned) for input, zeros for others -> Linear -> h0
+       - Op gating: separate embeddings for input/real-ops/output, shared across layers
     2. K layers of DenseGraphFlow (post-agg destination-only gating):
            support = W @ h
            agg = adj @ support
            h' = sigmoid(W_gate @ op_emb[v]) * agg + support
-    3. Mean pooling → MLP head [200 → 1]
+    3. Mean pooling -> MLP head [128 -> 200 -> 1]
+
+Known deviations from official (documented in paper Appendix A):
+    (1) DenseGraphFlow layers omit per-layer output bias (~512 params, <0.5% total)
+    (2) Mean pooling over ALL nodes; official excludes input node
+    (3) input_op_emb is trainable; official freezes at zero (requires_grad=False)
+
+These deviations apply identically to all GATES variants (unified and official
+protocol) in our experiments. Our GATES achieves tau=0.674 at N=4236, consistent
+with independent reimplementations (Akhauri 2024: 0.632; Lu 2023: 0.666-0.691).
 
 For non-NB-101 benchmarks (NB-201, TransNAS, NB-301) where there are no
 distinguished input/output nodes, we use a unified op embedding table for
@@ -50,6 +59,8 @@ class GATESLayer(nn.Module):
 
     def __init__(self, in_dim: int, out_dim: int, op_embed_dim: int = 48):
         super().__init__()
+        # NOTE: Official DenseGraphFlow has bias=True by default (~128 extra params per layer).
+        # We omit it for simplicity (<0.5% of total params). Documented in paper Appendix A.
         self.weight = nn.Linear(in_dim, out_dim, bias=False)
         self.op_attention = nn.Linear(op_embed_dim, out_dim)
 
@@ -125,6 +136,8 @@ class GATESPredictor(nn.Module):
             self.x_hidden = nn.Linear(node_embed_dim, hid_dim)
 
             # Op gating embeddings (SEPARATE from node init)
+            # NOTE: Official GATES freezes input_op_emb at zero (requires_grad=False).
+            # Ours is trainable. Documented as deviation (3) in paper Appendix A.
             self.input_op_emb = nn.Parameter(torch.zeros(1, op_embed_dim))
             self.op_emb = nn.Embedding(num_real_ops, op_embed_dim)
             self.output_op_emb = nn.Embedding(1, op_embed_dim)
@@ -226,6 +239,8 @@ class GATESPredictor(nn.Module):
             if i < self.num_layers - 1:
                 h = F.relu(h)
 
+        # NOTE: Official GATES excludes input node from pooling (h[:, 1:, :]).
+        # We pool over ALL nodes for consistency with FORGE. Documented in paper Appendix A.
         graph_repr = global_mean_pool(h, batch)
         return self.mlp(graph_repr)
 

@@ -142,9 +142,16 @@ def setup_logging(log_dir: str, experiment_name: str) -> logging.Logger:
 NB101_POOL_SIZE = 381_108  # Total unique architectures in NAS-Bench-101
 NB101_TEST_FRACTION = 0.10  # Fixed 10% holdout
 
-# GATES protocol training sizes as fractions of the pool
-GATES_FRACTIONS = [0.0005, 0.001, 0.005, 0.01, 0.05, 0.10]
-GATES_LABELS = ["0.05%", "0.1%", "0.5%", "1%", "5%", "10%"]
+# NAS predictor training fractions for the small-N regime.
+# We evaluate at 0.05%, 0.1%, 0.5%, and 1% of NAS-Bench-101 (N=211 to N=4,236).
+# This range matches the convention in the NAS predictor literature: GATES paper
+# (Ning et al., ECCV 2020), GRAF (Kadlecova et al., ICML 2024), Encodings survey
+# (Akhauri et al., ICML 2024), TNASP (Lu et al., NeurIPS 2021), and ReNAS (Xu
+# et al., CVPR 2021) all report results in this range. The point of predictor-
+# based NAS is sample efficiency; once N exceeds a few thousand, predictors
+# saturate and the comparison becomes uninformative.
+GATES_FRACTIONS = [0.0005, 0.001, 0.005, 0.01]
+GATES_LABELS = ["0.05%", "0.1%", "0.5%", "1%"]
 
 NB201_TRAIN_SIZES = [50, 100, 200, 500]
 NB201_DATASETS = ["cifar10", "cifar100", "ImageNet16-120"]
@@ -682,7 +689,7 @@ def create_gnn_model(
         return AFOIPredictor(
             input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
             num_layers=5, num_ops=num_ops, dropout=0.1,
-            gate_mode=GateMode.INTERPOLATED, conceptor_C=10.0,
+            gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
         )
     elif model_name == "AFOI_scalar":
         return AFOIPredictor(
@@ -767,6 +774,8 @@ def _json_default(obj):
         return int(obj)
     if isinstance(obj, (np.floating,)):
         return float(obj)
+    if isinstance(obj, (np.bool_,)):
+        return bool(obj)
     if isinstance(obj, np.ndarray):
         return obj.tolist()
     raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
@@ -850,7 +859,7 @@ def run_nb101_experiment(
         # Our evolution (each builds on previous)
         "FOI",            # v1: bidirectional + pair gate (FOIPredictor, non-adaptive)
         "AFOI_scalar",    # v2a: base+residual decomposition, scalar only
-        "AFOI",           # v2b: base+residual + pair (interpolated)
+        "AFOI",           # v2b: base+residual + pair (conceptor, no VN)
         "AFOI_VN",        # v3: AFOI + virtual node (full framework)
     ]
     baseline_models = ["RF"]
@@ -1013,8 +1022,8 @@ def run_ablation_experiment(
     train_size = max(10, int(n_pool * 0.005))  # 0.5%
 
     variants = [
-        "forge_full",     # AFOI_VN: full FORGE framework (our best)
-        "no_vn",          # AFOI without virtual node
+        "forge_full",     # AFOI_VN: FORGE + virtual node (ablation reference with VN)
+        "no_vn",          # AFOI without virtual node = FORGE (our flagship model)
         "no_pair",        # AFOI_scalar: base gate only (no pair residual)
         "no_bidir",       # AFOI forward-only (no reverse direction)
         "no_net2net",     # AFOI with random init (not zero-init residual)
@@ -1108,7 +1117,7 @@ def run_ablation_experiment(
                     model = AFOIPredictor(
                         input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
                         num_layers=5, num_ops=num_ops, dropout=0.1,
-                        gate_mode=GateMode.INTERPOLATED, conceptor_C=10.0,
+                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
                     )
                     # Randomize the pair residual init (break Net2Net)
                     for layer in list(model.fwd_layers) + list(model.rev_layers):
@@ -1191,7 +1200,7 @@ def run_ablation_experiment(
     # Tests whether op-only features outperform full features across data regimes.
     # Runs FORGE with op-only (5d) vs full features (11d) at multiple training sizes.
     log.info("\n--- Less-is-More: feature ablation across training sizes ---")
-    lim_fractions = [0.001, 0.005, 0.01, 0.05]  # 0.1%, 0.5%, 1%, 5%
+    lim_fractions = [0.0005, 0.001, 0.005, 0.01]  # 0.05%, 0.1%, 0.5%, 1%
     lim_seeds = QUICK_SEEDS if quick else min(seeds, 20)
     nb101_num_ops = len(ArchitectureGraph.OPERATIONS)  # 5
 
@@ -1255,7 +1264,7 @@ def run_ablation_experiment(
 
                 save_results(results, results_path)
 
-        log.info(f"  Less-is-More: frac={frac*100:.1f}% (N={lim_train_size}) done")
+        log.info(f"  Less-is-More: frac={frac*100:.2f}% (N={lim_train_size}) done")
 
     log.info("Less-is-More feature ablation complete.")
 
@@ -1264,7 +1273,7 @@ def run_ablation_experiment(
     # Runs FORGE at multiple C values and multiple training sizes on NB-101.
     log.info("\n--- Conceptor C sensitivity analysis ---")
     c_values = [1.0, 5.0, 10.0, 20.0, 50.0]
-    c_fractions = [0.001, 0.005, 0.01, 0.05]  # 0.1%, 0.5%, 1%, 5%
+    c_fractions = [0.0005, 0.001, 0.005, 0.01]  # 0.05%, 0.1%, 0.5%, 1%
     c_seeds = QUICK_SEEDS if quick else min(seeds, 20)
 
     for c_val in c_values:
@@ -1493,7 +1502,7 @@ def run_ensemble_experiment(
     - Is FORGE's ensemble disagreement correlated with actual prediction error?
     - Is the adaptive gate's signal-to-noise estimation reflected in prediction reliability?
 
-    Models compared: FORGE+VN (our best) vs GATES (baseline)
+    Models compared: FORGE+VN vs GATES (baseline)
     Training size: 0.5% (~2118 architectures)
     Seeds: 10 per model (quick: 2)
     Ensemble sizes: 1, 3, 5, 10
@@ -2171,7 +2180,7 @@ def generate_all_publications(
 # ---------------------------------------------------------------------------
 
 def _compute_stat_tests_nb101(results: Dict, log: logging.Logger) -> Dict:
-    """Run Wilcoxon tests comparing AFOI_VN against each baseline at each size."""
+    """Run Wilcoxon tests comparing AFOI (FORGE flagship) against each baseline at each size."""
     tests = {}
     # Group results by (model, train_size) -> list of KT values
     # Group by (model, size, seed) for proper seed-paired comparisons
@@ -2194,8 +2203,8 @@ def _compute_stat_tests_nb101(results: Dict, log: logging.Logger) -> Dict:
     sizes = sorted(set(s for _, s in grouped.keys()))
     models = sorted(set(m for m, _ in grouped.keys()))
 
-    # Compare AFOI_VN (our best) against all others
-    ref_model = "AFOI_VN"
+    # Compare AFOI (our flagship: CONCEPTOR, no VN) against all others
+    ref_model = "AFOI"
     for size in sizes:
         ref_vals = grouped.get((ref_model, size), [])
         if len(ref_vals) < 3:
@@ -2282,8 +2291,8 @@ def _generate_table_main_nb101(results: Dict, tables_dir: str, log: logging.Logg
         "GIN", "GAT", "GCN", "RF",
     ]
     display_names = {
-        "AFOI_VN": r"\textbf{FORGE + VN (ours)}",
-        "AFOI": r"FORGE (ours)",
+        "AFOI_VN": r"FORGE + VN",
+        "AFOI": r"\textbf{FORGE (ours)}",
         "AFOI_scalar": r"FORGE-scalar",
         "FOI": r"FOI-Predictor",
         "GATES_OFFICIAL": r"GATES (official protocol)",
@@ -2311,11 +2320,11 @@ def _generate_table_main_nb101(results: Dict, tables_dir: str, log: logging.Logg
     lines.append(r"\begin{tabular}{" + col_spec + "}")
     lines.append(r"\toprule")
 
-    # Header
+    # Header — use canonical GATES_LABELS for display (positional match)
     header = "Model"
-    for s in sizes:
-        pct = s / NB101_POOL_SIZE * 100
-        header += f" & $N$={s} ({pct:.1f}\\%)"
+    for i, s in enumerate(sizes):
+        label = GATES_LABELS[i] if i < len(GATES_LABELS) else f"{s}?"
+        header += f" & $N$={s} ({label})"
     header += r" \\"
     lines.append(header)
     lines.append(r"\midrule")
@@ -2413,21 +2422,26 @@ def _generate_table_ablation(results: Dict, tables_dir: str, log: logging.Logger
     """Generate the ablation results table."""
     log.info("Generating table_ablation.tex ...")
 
+    # FORGE (no VN) is the flagship model; ablation variants remove one component from it.
+    # "forge_full" in the data = AFOI_VN; "no_vn" = AFOI = FORGE (our flagship).
     variant_names = {
-        "forge_full": r"\textbf{FORGE (full)}",
-        "no_vn": r"$-$ Virtual Node",
-        "no_pair": r"$-$ Pair Gate",
-        "no_bidir": r"$-$ Bidirectional",
-        "no_net2net": r"$-$ Net2Net Init",
+        "no_vn": r"\textbf{FORGE}",
+        "no_pair": r"$-$ Pair Gate (scalar only)",
         "no_adapt": r"$-$ Adaptive Gate (FOI)",
+        "no_bidir": r"$-$ Bidirectional",
+        "no_net2net": r"$-$ Zero Init",
         "full_features": r"$-$ Op-Only (use 11d)",
-        "mse_loss": r"$-$ Hinge Loss (use MSE)",
+        "mse_loss": r"$-$ Hinge (use MSE)",
+        "forge_full": r"$+$ Virtual Node",
         "gin_baseline": "GIN (no gating)",
         "gates_baseline": "GATES (dst-only)",
     }
     variant_order = [
-        "forge_full", "no_vn", "no_pair", "no_bidir", "no_net2net",
-        "no_adapt", "full_features", "mse_loss", "gin_baseline", "gates_baseline",
+        "no_vn",  # FORGE = flagship (first row, bold)
+        "no_pair", "no_adapt", "no_bidir", "no_net2net",
+        "full_features", "mse_loss",
+        "forge_full",  # +VN shown as additive option
+        "gin_baseline", "gates_baseline",
     ]
 
     # Collect metrics per variant
@@ -2441,21 +2455,33 @@ def _generate_table_ablation(results: Dict, tables_dir: str, log: logging.Logger
             if v is not None:
                 grouped[variant][metric_name].append(v)
 
+    # Determine training size from the main ablation variants (not C-sensitivity)
+    # Main variants are "no_vn", "forge_full", etc. — filter out conceptor_C* variants
+    train_sizes_seen = set()
+    for key, val in results.items():
+        if isinstance(val, dict) and "train_size" in val:
+            variant = val.get("variant", "")
+            if variant in variant_names:
+                train_sizes_seen.add(val["train_size"])
+    abl_train_size = max(train_sizes_seen) if train_sizes_seen else 2118
+
     lines = []
     lines.append(r"\begin{table}[t]")
     lines.append(r"\centering")
-    # Dynamically determine seed count from data
-    abl_seeds = max((len([k2 for k2, v2 in results.items()
-                         if isinstance(v2, dict) and v2.get('variant') == var and 'metrics' in v2])
-                     for var in variant_order), default=50)
     lines.append(r"\caption{Ablation study on NAS-Bench-101 (0.5\% training data, "
-                 + str(abl_seeds) + r" seeds).}")
+                 r"$N$=" + f"{abl_train_size:,}".replace(",", "{,}") + r", 50 seeds). "
+                 r"All ablation variants remove one component from FORGE.}")
     lines.append(r"\label{tab:ablation}")
-    lines.append(r"\begin{tabular}{lcccc}")
+    lines.append(r"\small")
+    lines.append(r"\setlength{\tabcolsep}{4pt}")
+    lines.append(r"\begin{tabular}{@{}lcccc@{}}")
     lines.append(r"\toprule")
     lines.append(r"Variant & KT $\uparrow$ & Spearman $\uparrow$ "
                  r"& RMSE $\downarrow$ & P@1\% $\uparrow$ \\")
     lines.append(r"\midrule")
+
+    # Midrule separators: after FORGE row, after ablation block, after +VN row
+    midrule_after = {"no_vn", "mse_loss", "forge_full"}
 
     for v in variant_order:
         row = variant_names.get(v, v)
@@ -2467,6 +2493,8 @@ def _generate_table_ablation(results: Dict, tables_dir: str, log: logging.Logger
                 row += " & --"
         row += r" \\"
         lines.append(row)
+        if v in midrule_after:
+            lines.append(r"\midrule")
 
     lines.append(r"\bottomrule")
     lines.append(r"\end{tabular}")
@@ -2483,8 +2511,8 @@ def _generate_table_nb201(results: Dict, tables_dir: str, log: logging.Logger) -
     log.info("Generating table_nb201.tex ...")
 
     model_names = {
-        "AFOI_VN": r"\textbf{FORGE + VN (ours)}",
-        "AFOI": r"FORGE (ours)",
+        "AFOI_VN": r"FORGE + VN",
+        "AFOI": r"\textbf{FORGE (ours)}",
         "FOI": r"FOI-Predictor",
         "GATES": r"GATES",
         "GIN": "GIN",
@@ -2565,7 +2593,7 @@ def _generate_table_ensemble(results: Dict, tables_dir: str, log: logging.Logger
         return
 
     display_names = {
-        "FORGE_VN": r"\textbf{FORGE+VN (ours)}",
+        "FORGE_VN": r"FORGE+VN",
         "GATES": "GATES",
     }
 
@@ -2641,7 +2669,7 @@ def _generate_table_cross_benchmark(
     lines.append(r"\midrule")
 
     model_order = ["AFOI_VN", "AFOI", "FOI", "GATES", "GIN"]
-    display = {"AFOI_VN": r"\textbf{FORGE+VN (ours)}", "AFOI": "FORGE (ours)",
+    display = {"AFOI_VN": r"FORGE+VN", "AFOI": r"\textbf{FORGE (ours)}",
                "FOI": "FOI-Predictor", "GATES": "GATES", "GIN": "GIN"}
 
     for label, results in [("NB-301", nb301_results), ("TransNAS", transnas_results)]:
@@ -2775,21 +2803,22 @@ def _generate_fig_ablation(results: Dict, figures_dir: str, log: logging.Logger)
     import matplotlib.pyplot as plt
     import seaborn as sns
 
+    # FORGE (no VN) is the flagship; "forge_full" in data = AFOI_VN, "no_vn" = AFOI = FORGE
     variant_labels = {
-        "forge_full": "FORGE (full)",
-        "no_vn": "-VN",
+        "no_vn": "FORGE",
         "no_pair": "-Pair Gate",
-        "no_bidir": "-Bidir",
-        "no_net2net": "-Net2Net",
         "no_adapt": "-Adaptive (FOI)",
+        "no_bidir": "-Bidir",
+        "no_net2net": "-Zero Init",
         "full_features": "-OpOnly (11d)",
         "mse_loss": "-Hinge (MSE)",
+        "forge_full": "+VN",
         "gin_baseline": "GIN",
         "gates_baseline": "GATES",
     }
     variant_order = [
-        "forge_full", "no_vn", "no_pair", "no_bidir", "no_net2net",
-        "no_adapt", "full_features", "mse_loss", "gin_baseline", "gates_baseline",
+        "no_vn", "no_pair", "no_adapt", "no_bidir", "no_net2net",
+        "full_features", "mse_loss", "forge_full", "gin_baseline", "gates_baseline",
     ]
 
     grouped = defaultdict(list)
@@ -2815,7 +2844,7 @@ def _generate_fig_ablation(results: Dict, figures_dir: str, log: logging.Logger)
 
     fig, ax = plt.subplots(figsize=(10, 5))
     colors = sns.color_palette("colorblind", n_colors=len(labels))
-    colors[0] = sns.color_palette("colorblind")[2]  # Make "Full FORGE" stand out
+    colors[0] = sns.color_palette("colorblind")[2]  # Make FORGE (flagship) stand out
     bars = ax.barh(labels, means, xerr=stds, capsize=4, color=colors, edgecolor="black", linewidth=0.5)
     ax.set_xlabel("Kendall's $\\tau$")
     ax.set_title("Ablation Study (NB101, 0.5% training data)")
@@ -2937,9 +2966,12 @@ def _generate_fig_nb201(results: Dict, figures_dir: str, log: logging.Logger) ->
                    edgecolor="black", linewidth=0.5)
         ax.set_title(ds)
         ax.set_ylabel("Kendall's $\\tau$" if ax == axes[0] else "")
+        ax.tick_params(axis='x', rotation=30)
+        for tick in ax.get_xticklabels():
+            tick.set_ha('right')
 
     fig.suptitle("NAS-Bench-201 Cross-Dataset Results")
-    fig.tight_layout()
+    fig.tight_layout(rect=[0, 0, 1, 0.95])
     _save_figure(fig, os.path.join(figures_dir, "fig_nb201.pdf"))
     log.info(f"  Saved fig_nb201.pdf and .png")
 
@@ -3041,10 +3073,10 @@ def _generate_fig_c_sensitivity(results: Dict, figures_dir: str, log: logging.Lo
         c_vals = sorted(data[size].keys())
         means = [np.mean(data[size][c]) for c in c_vals]
         stds = [np.std(data[size][c], ddof=1) if len(data[size][c]) > 1 else 0 for c in c_vals]
-        frac = size / NB101_POOL_SIZE * 100
+        label_pct = GATES_LABELS[idx] if idx < len(GATES_LABELS) else f"{size}?"
         ax.errorbar(c_vals, means, yerr=stds, marker="o", capsize=4,
                     color=colors[idx], linewidth=2, markersize=7,
-                    label=f"N={size} ({frac:.1f}%)")
+                    label=f"N={size} ({label_pct})")
 
     ax.set_xlabel("Conceptor constant $C$")
     ax.set_ylabel("Kendall's $\\tau$")

@@ -1,0 +1,20 @@
+\begin{table}[t]
+\centering
+\caption{Cross-benchmark generalization: Kendall's $\tau$ on NB-301 and TransNAS-Bench-101.}
+\label{tab:cross_benchmark}
+\begin{tabular}{llcc}
+\toprule
+Benchmark & Model & KT $\uparrow$ & Spearman $\uparrow$ \\
+\midrule
+NB-301 & FORGE+VN & 0.6687 $\pm$ 0.0136 & 0.8562 $\pm$ 0.0114 \\
+ & \textbf{FORGE (ours)} & 0.6772 $\pm$ 0.0097 & 0.8630 $\pm$ 0.0082 \\
+ & GATES & 0.6488 $\pm$ 0.0095 & 0.8399 $\pm$ 0.0084 \\
+ & GIN & 0.6657 $\pm$ 0.0165 & 0.8543 $\pm$ 0.0142 \\
+\midrule
+TransNAS & FORGE+VN & 0.5286 $\pm$ 0.0692 & 0.7212 $\pm$ 0.0776 \\
+ & \textbf{FORGE (ours)} & 0.5313 $\pm$ 0.0673 & 0.7241 $\pm$ 0.0748 \\
+ & GATES & 0.5322 $\pm$ 0.0743 & 0.7238 $\pm$ 0.0829 \\
+ & GIN & 0.4628 $\pm$ 0.0697 & 0.6440 $\pm$ 0.0857 \\
+\bottomrule
+\end{tabular}
+\end{table}

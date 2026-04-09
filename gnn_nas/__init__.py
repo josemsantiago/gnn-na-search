@@ -26,7 +26,7 @@ warnings.filterwarnings('ignore', category=DeprecationWarning, module='nasbench'
 warnings.filterwarnings('ignore', category=DeprecationWarning, module='google.protobuf')
 os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '3')
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 __author__ = "Anonymous"
 
 # Constants

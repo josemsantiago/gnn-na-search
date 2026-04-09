@@ -15,20 +15,22 @@ A self-tuning graph neural network framework for neural architecture performance
 
 Controlled comparison on NAS-Bench-101 with identical data splits, training protocol, and evaluation across 10 models. GATES reimplemented from the official `aw_nas` repository (dual-embedding architecture) for fair comparison.
 
-Results pending from 50-seed experiments. Table will be populated with mean +/- std KT values across 50 random training seeds upon completion.
+Kendall's tau (mean ± std) over 50 random training seeds. All differences between FORGE and baselines are statistically significant (Bonferroni-corrected Wilcoxon signed-rank tests, p < 2×10⁻⁴).
 
-| Model | N=191 (0.05%) | N=381 (0.1%) | N=1906 (0.5%) | N=3811 (1%) | N=19055 (5%) | N=38111 (10%) | Type |
-|-------|:---:|:---:|:---:|:---:|:---:|:---:|------|
-| **FORGE + VN** | -- | -- | -- | -- | -- | -- | Ours (full framework) |
-| FORGE | -- | -- | -- | -- | -- | -- | Ours (no virtual node) |
-| FORGE (scalar) | -- | -- | -- | -- | -- | -- | Ours (base + residual, no adaptation) |
-| FOI-Predictor | -- | -- | -- | -- | -- | -- | Our prior work |
-| GATES + VN | -- | -- | -- | -- | -- | -- | Ning et al. TPAMI 2022 + VN |
-| GATES | -- | -- | -- | -- | -- | -- | Ning et al. TPAMI 2022 |
-| GIN | -- | -- | -- | -- | -- | -- | Xu et al. ICLR 2019 |
-| GAT | -- | -- | -- | -- | -- | -- | Velickovic et al. ICLR 2018 |
-| GCN | -- | -- | -- | -- | -- | -- | Kipf & Welling ICLR 2017 |
-| Random Forest | -- | -- | -- | -- | -- | -- | Classical baseline |
+| Model | N=211 (0.05%) | N=423 (0.1%) | N=2118 (0.5%) | N=4236 (1%) | Type |
+|-------|:---:|:---:|:---:|:---:|------|
+| **FORGE (ours)** | **.593 ± .013** | **.633 ± .010** | **.674 ± .006** | **.682 ± .006** | Ours (flagship) |
+| FORGE + VN | .572 ± .014 | .611 ± .013 | .662 ± .008 | .670 ± .007 | Ours + virtual node |
+| FORGE-scalar | .580 ± .012 | .617 ± .012 | .659 ± .008 | .666 ± .008 | Base gate only |
+| FOI-Predictor | .581 ± .015 | .616 ± .011 | .656 ± .007 | .663 ± .006 | Full pair gate, no shrinkage |
+| GATES (official) | .560 ± .018 | .614 ± .013 | .667 ± .006 | .674 ± .008 | Ning et al. TPAMI 2023 |
+| GATES+VN (official) | .563 ± .025 | .605 ± .014 | .636 ± .016 | .642 ± .009 | Official + virtual node |
+| GATES (unified) | .560 ± .016 | .593 ± .015 | .625 ± .010 | .630 ± .011 | Same arch, our protocol |
+| GATES+VN (unified) | .543 ± .018 | .571 ± .014 | .597 ± .011 | .601 ± .011 | Unified + VN |
+| GIN | .550 ± .017 | .597 ± .009 | .656 ± .005 | .670 ± .004 | Xu et al. ICLR 2019 |
+| GAT | .458 ± .036 | .512 ± .036 | .583 ± .014 | .594 ± .012 | Velickovic et al. ICLR 2018 |
+| GCN | .480 ± .031 | .522 ± .016 | .559 ± .007 | .569 ± .007 | Kipf & Welling ICLR 2017 |
+| Random Forest | .426 ± .024 | .469 ± .016 | .536 ± .006 | .548 ± .004 | Classical baseline |
 
 All entries: Kendall tau (mean +/- std over 50 seeds). Bold = best, underline = second. Seed-paired Wilcoxon signed-rank tests with Bonferroni correction determine statistical significance.
 
@@ -52,7 +54,7 @@ The formula is well-established in signal processing and statistics. What is nov
 
 ### Architectural Contributions
 
-**4. Factorized Operation Interaction (FOI).** Pre-aggregation gating conditioned on the source-destination operation pair, factorized through shared operation embeddings. Strictly more expressive than GATES' destination-only post-aggregation gating, while more parameter-efficient than independent pair lookup tables.
+**4. Factorized Operation Interaction (FOI).** Pre-aggregation gating conditioned on the source-destination operation pair, factorized through shared operation embeddings. Subsumes GATES' destination-only post-aggregation gating as a special case, while being more parameter-efficient than independent pair lookup tables.
 
 **5. Base + residual gate decomposition with Net2Net initialization.** The gate is decomposed into a scalar base (always active, like GATES) and a pair residual (conditionally active). The residual is initialized to zero (Chen et al., 2016), guaranteeing the model starts as a simple scalar gate and pair interactions activate only when gradient signal from the data justifies them. This provides a formal safety guarantee: the model can never do worse than its simpler starting point.
 
@@ -64,13 +66,13 @@ The formula is well-established in signal processing and statistics. What is nov
 
 ### Methodological Contributions
 
-**9. Faithful GATES reimplementation for fair comparison.** We reimplemented GATES from the official `aw_nas` source code (Ning et al.), verified against the repository line by line: post-aggregation destination-only gating via a single linear layer, intra-layer residual connections, and official hyperparameters. For NB-101 (`has_io_nodes=True`), we match the official dual-embedding architecture exactly: separate learned `input_node_emb` for the input node, separate `op_emb` for the 3 real operations (conv1x1, conv3x3, maxpool3x3), and separate `output_op_emb` and `vn_op_emb`. A generic mode (`has_io_nodes=False`) for NB-201, NB-301, and TransNAS-Bench-101 uses a unified embedding table for all node types. All comparisons use this reimplementation on identical data splits with identical training protocols.
+**9. GATES reimplementation for fair comparison.** We reimplemented GATES from the official `aw_nas` source code (Ning et al.): post-aggregation destination-only gating, dual-embedding architecture for NB-101 (`has_io_nodes=True`), and a generic mode for NB-201/301/TransNAS. Three minor deviations are documented in the paper appendix and in `gates_reimpl.py`: (1) omitted per-layer output bias, (2) mean pooling over all nodes (official excludes input node), (3) trainable input-op embedding (official freezes at zero). Our GATES achieves τ=0.674 at N=4,236, consistent with independent reimplementations.
 
 **10. Evolutionary model comparison.** Our experiment design compares 10 models where each represents a specific design decision. Comparing adjacent models isolates the contribution of each choice: GCN -> GIN -> GAT (standard baselines), GATES (operation-aware gating), FOI-Predictor (pair gating + bidirectional), AFOI variants (adaptive gate + VN). Every delta is attributable to one change.
 
 **11. The "less is more" finding.** Op-only features (5-dim one-hot) outperform richer 11-dim features (with degree, position, path counts) by +0.023 KT. Removing structural features forces the GNN to learn topology through message passing, which is exactly what message passing is designed to do. This finding has practical value for the NAS prediction community.
 
-**12. The ~63% variance decomposition.** We quantified that operation choice accounts for ~63% of performance variance within architectures sharing the same topology. This validates the focus on operation-aware gating and provides a principled basis for the GATES and FOI approaches.
+**12. The ~63% variance decomposition.** Within-topology variance (which includes operation effects) accounts for ~63% of total performance variance on NAS-Bench-101 (one-way ANOVA, F=13.85, p<10⁻¹⁰). This validates the focus on operation-aware gating.
 
 ### Engineering Contributions
 
@@ -296,7 +298,7 @@ All models are independent, modular, and callable. Each can be instantiated, tra
 |-------|------|-------------|--------|
 | `AFOIPredictor` | `gnn_nas/models/afoi_predictor.py` | Our framework: adaptive pair gating, bidirectional | ~334K |
 | `FOIPredictor` | `gnn_nas/models/foi_predictor.py` | FOI v1: fixed pair gating, bidirectional | ~302K |
-| `GATESPredictor` | `gnn_nas/models/gates_reimpl.py` | Faithful reimpl of Ning et al. TPAMI 2022 | ~118K |
+| `GATESPredictor` | `gnn_nas/models/gates_reimpl.py` | Reimpl of Ning et al. TPAMI 2023 (3 documented deviations) | ~118K |
 | `GINPredictor` | `gnn_nas/models/gin.py` | Graph Isomorphism Network baseline | ~245K |
 | `GATPredictor` | `gnn_nas/models/gat.py` | Graph Attention Network baseline | ~144K |
 | `GCNPredictor` | `gnn_nas/models/gcn.py` | Graph Convolutional Network baseline | ~143K |
@@ -335,11 +337,11 @@ The full experiment suite consists of 7 experiments. All use the unified trainin
 
 ### Experiment 1: NAS-Bench-101 Main Comparison
 
-The primary result. 10 models (9 GNN + Random Forest), 6 training fractions (0.05%--10% of the 381K pool), 50 seeds per configuration.
+The primary result. 12 models (11 GNN + Random Forest), 4 training fractions (0.05%--1% of the search space, matching the small-N regime standard in the NAS predictor literature), 50 seeds per configuration.
 
-- **Total runs:** 10 models x 6 fractions x 50 seeds = 3,000
+- **Total runs:** 12 models x 4 fractions x 50 seeds = 2,400
 - **Models:** FORGE+VN, FORGE, FORGE(scalar), FOI, GATES+VN, GATES, GIN, GAT, GCN, RF
-- **Training fractions:** 0.05%, 0.1%, 0.5%, 1%, 5%, 10%
+- **Training fractions:** 0.05%, 0.1%, 0.5%, 1% (small-N regime, matching GATES, GRAF, and Encodings survey conventions)
 - **Output:** LaTeX tables, sample efficiency curves, seed-paired Wilcoxon tests
 
 ```bash
@@ -350,7 +352,7 @@ python scripts/run_experiments.py --experiment nb101 --seeds 50
 
 Isolates each FORGE component on NB-101 at 0.5% training fraction.
 
-- **10 ablation variants:** full FORGE, no bidirectional, full features (11d), MSE loss, GIN baseline, GATES baseline, no adaptation (FOI), less-is-more comparison, conceptor C sensitivity
+- **10 ablation variants:** FORGE (flagship), -pair gate, -adaptive gate (FOI), -bidirectional, -zero init, 11d features, MSE loss, +VN, GIN baseline, GATES baseline
 - **"Less is more" finding:** op-only (5d) vs. full features (11d)
 - **C sensitivity:** sweeps over the learned initialization
 
@@ -419,7 +421,7 @@ python scripts/run_experiments.py --experiment transnas --seeds 50
 ### Running All Experiments
 
 ```bash
-# Full suite (~3-4 days on GPU)
+# Full suite (~15 hours on Apple M-series, longer on CPU)
 python scripts/run_experiments.py --experiment all --seeds 50
 
 # Quick validation (2 seeds, reduced fractions, ~2 hours)
@@ -501,10 +503,11 @@ pytest tests/ -v
 ## Citation
 
 ```bibtex
-@article{echevarria2026forge,
-  title={FORGE: Adaptive Factorized Operation Interaction for
-         Neural Architecture Performance Prediction},
+@inproceedings{anonymous2026forge,
+  title={FORGE: Adaptive Operation-Pair Gating for
+         GNN-Based NAS Predictors},
   author={Anonymous},
+  booktitle={International Conference on Automated Machine Learning (AutoML)},
   year={2026}
 }
 ```

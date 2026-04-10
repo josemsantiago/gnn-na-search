@@ -68,7 +68,7 @@ The formula is well-established in signal processing and statistics. What is nov
 
 **9. GATES reimplementation for fair comparison.** We reimplemented GATES from the official `aw_nas` source code (Ning et al.): post-aggregation destination-only gating, dual-embedding architecture for NB-101 (`has_io_nodes=True`), and a generic mode for NB-201/301/TransNAS. Three minor deviations are documented in the paper appendix and in `gates_reimpl.py`: (1) omitted per-layer output bias, (2) mean pooling over all nodes (official excludes input node), (3) trainable input-op embedding (official freezes at zero). Our GATES achieves τ=0.674 at N=4,236, consistent with independent reimplementations.
 
-**10. Evolutionary model comparison.** Our experiment design compares 10 models where each represents a specific design decision. Comparing adjacent models isolates the contribution of each choice: GCN -> GIN -> GAT (standard baselines), GATES (operation-aware gating), FOI-Predictor (pair gating + bidirectional), AFOI variants (adaptive gate + VN). Every delta is attributable to one change.
+**10. Evolutionary model comparison.** Our experiment design compares 12 models where each represents a specific design decision. Comparing adjacent models isolates the contribution of each choice: GCN -> GIN -> GAT (standard baselines), GATES (operation-aware gating), FOI-Predictor (pair gating + bidirectional), AFOI variants (adaptive gate + VN). Every delta is attributable to one change.
 
 **11. Feature simplicity.** Op-only features (5-dim one-hot) perform comparably to richer 11-dim features (with degree, position, path counts) at N=2,118 (Δ < 0.002 KT). We retain 5d op-only as default because it matches the NAS predictor convention and avoids benchmark-specific feature engineering.
 
@@ -133,7 +133,7 @@ All models are trained under a unified protocol matching the community standard 
 | Parameter | Value | Rationale |
 |-----------|-------|-----------|
 | Optimizer | Adam (lr=0.001) | Standard for GNN predictors |
-| Scheduler | Cosine annealing (T_max=100) | Implicit regularization without early stopping (Smith & Le, 2018) |
+| Scheduler | Cosine annealing (T_max=100) | Implicit regularization without early stopping |
 | Epochs | 100 (fixed) | No early stopping; all models see the same number of updates |
 | Batch size | min(N, 4236) | Effectively full-batch at all training sizes used |
 | Loss | Hinge ranking loss (margin=0.1) | Optimizes ranking directly (Ji et al., 2025) |
@@ -147,16 +147,19 @@ This protocol is applied identically to all models (except GATES official which 
 
 ## Installation
 
-### Step 1: Environment
+**Important:** All commands below must be run from the project root directory (`gnn-na-search/`).
+
+### Step 1: Clone and create environment
 
 ```bash
 git clone https://github.com/anonymous/gnn-na-search.git
 cd gnn-na-search
 python3.11 -m venv .venv
 source .venv/bin/activate
+pip install --upgrade pip
 ```
 
-### Step 2: PyTorch + PyG
+### Step 2: Install all dependencies
 
 ```bash
 # PyTorch (auto-detects CUDA/MPS/CPU)
@@ -166,69 +169,41 @@ pip install torch torchvision torchaudio
 pip install torch-geometric
 pip install torch-scatter torch-sparse torch-cluster \
     -f https://data.pyg.org/whl/torch-$(python -c "import torch; print(torch.__version__)")+cpu.html
-```
 
-### Step 3: FORGE + Dependencies
-
-```bash
-# Core package + all benchmark dependencies + dev tools
+# FORGE package + all dependencies (benchmarks, testing, NB-101 reader)
 pip install -e ".[dev,benchmarks]"
+pip install -r requirements.txt
 ```
 
-This installs all pip-available dependencies including TensorFlow (for NB-101 tfrecord reading), NATS-Bench, NB-301 surrogate, and test tools.
-
-### Step 4: Git-Only Dependencies
-
-These packages are not on PyPI and must be installed from GitHub:
+### Step 3: TransNAS-Bench-101 API and NB-301 setup
 
 ```bash
-# NAS-Bench-101 reader
-pip install git+https://github.com/google-research/nasbench.git
+# TransNAS-Bench-101 API (not pip-installable, must be cloned)
+rm -rf vendor/TransNASBench
+git clone --depth 1 https://github.com/yawen-d/TransNASBench.git vendor/TransNASBench
 
-# TransNAS-Bench-101 API (cloned to vendor/)
-mkdir -p vendor && cd vendor
-git clone --depth 1 https://github.com/yawen-d/TransNASBench.git
-cd ..
-```
-
-### Step 5: NAS-Bench-301 ConfigSpace Fix
-
-NB-301 requires a one-time patch for ConfigSpace 1.x compatibility:
-
-```bash
+# NAS-Bench-301: patch ConfigSpace compatibility + download surrogate models
 python scripts/setup_nb301.py
 ```
 
-### Step 6: Benchmark Data
+### Step 4: Download benchmark data
 
 ```bash
-# Create data directories
 mkdir -p data/raw/{nb101,nb201,nb301,transnas}
-
-# NAS-Bench-101 (~500MB): download nasbench_only108.tfrecord
-# Source: https://storage.googleapis.com/nasbench/nasbench_only108.tfrecord
-# Place in: data/raw/nb101/nasbench_only108.tfrecord
-
-# NAS-Bench-201 (~1GB): download NATS-tss-v1_0-3ffb9-simple
-# Source: https://drive.google.com/file/d/17_saCsj_krKjlCBLOJEpNtzPXArMCqxU
-# Place in: data/raw/nb201/
-
-# NAS-Bench-301: auto-downloaded by setup_nb301.py (Step 5)
-# Or manually: python -c "from nasbench301 import download_models; download_models('1.0', download_dir='data/raw/nb301')"
-
-# TransNAS-Bench-101 (~100MB):
-# Source: https://drive.google.com/drive/folders/1HlLr2ihZX_ZuV3lJX_4i7q4w-ZBdhJ6o
-# Place: data/raw/transnas/transnas-bench_v10141024.pth
 ```
 
-### Step 7: Verify
+| Benchmark | File | Size | Download |
+|-----------|------|------|----------|
+| NAS-Bench-101 | `data/raw/nb101/nasbench_only108.tfrecord` | ~500MB | `wget https://storage.googleapis.com/nasbench/nasbench_only108.tfrecord -P data/raw/nb101/` |
+| NAS-Bench-201 | `data/raw/nb201/NATS-tss-v1_0-3ffb9-simple.tar` | ~1GB | [Google Drive](https://drive.google.com/file/d/17_saCsj_krKjlCBLOJEpNtzPXArMCqxU) — place the `.tar` file directly (no extraction needed) |
+| NAS-Bench-301 | `data/raw/nb301/` | ~200MB | Auto-downloaded by `setup_nb301.py` (Step 3) |
+| TransNAS-Bench-101 | `data/raw/transnas/transnas-bench_v10141024.pth` | ~100MB | [Google Drive](https://drive.google.com/drive/folders/1HlLr2ihZX_ZuV3lJX_4i7q4w-ZBdhJ6o) |
+
+### Step 5: Verify installation
 
 ```bash
 # Run test suite (should pass 183 tests)
 pytest tests/ -q
-
-# Verify hardware detection
-python -c "from gnn_nas.utils.device import detect_hardware, print_hardware_summary; print_hardware_summary(detect_hardware())"
 
 # Quick experiment validation (2 seeds, ~1-2 hours)
 python scripts/run_experiments.py --experiment all --quick
@@ -238,7 +213,7 @@ python scripts/run_experiments.py --experiment all --quick
 
 | Component | Version | Purpose |
 |-----------|---------|---------|
-| Python | 3.11+ (recommended), 3.8+ minimum | Runtime |
+| Python | 3.11 (tested) | Runtime |
 | PyTorch | 2.0+ | Deep learning backend (MPS/CUDA/CPU) |
 | PyTorch Geometric | 2.3+ | Graph neural network operations |
 | torch-scatter, torch-sparse, torch-cluster | Latest | PyG C++ extensions |
@@ -333,14 +308,14 @@ FORGE is evaluated on 4 NAS benchmarks spanning tabular, surrogate, and cross-ta
 
 ## Experiments
 
-The full experiment suite consists of 7 experiments. All use the unified training protocol described above.
+The full experiment suite consists of 9 experiments (7 main + 2 supplementary). All main experiments use the unified training protocol described above.
 
 ### Experiment 1: NAS-Bench-101 Main Comparison
 
 The primary result. 12 models (11 GNN + Random Forest), 4 training fractions (0.05%--1% of the search space, matching the small-N regime standard in the NAS predictor literature), 50 seeds per configuration.
 
 - **Total runs:** 12 models x 4 fractions x 50 seeds = 2,400
-- **Models:** FORGE+VN, FORGE, FORGE(scalar), FOI, GATES+VN, GATES, GIN, GAT, GCN, RF
+- **Models:** FORGE+VN, FORGE, FORGE-scalar, FOI, GATES (official), GATES+VN (official), GATES (unified), GATES+VN (unified), GIN, GAT, GCN, RF
 - **Training fractions:** 0.05%, 0.1%, 0.5%, 1% (small-N regime, matching GATES, GRAF, and Encodings survey conventions)
 - **Output:** LaTeX tables, sample efficiency curves, seed-paired Wilcoxon tests
 
@@ -403,7 +378,7 @@ Tests scalability to the continuous DARTS search space (~10^18 architectures).
 - **Training sizes:** 500, 1000, 2000 sampled architectures
 
 ```bash
-python scripts/run_experiments.py --experiment nb301 --seeds 50
+python scripts/run_experiments.py --experiment nb301 --seeds 10
 ```
 
 ### Experiment 7: TransNAS-Bench-101 (Cross-Task Transfer)
@@ -415,13 +390,34 @@ Evaluates on 7 diverse vision tasks with a shared architecture search space.
 - **Training sizes:** 100, 200, 500, 1000
 
 ```bash
-python scripts/run_experiments.py --experiment transnas --seeds 50
+python scripts/run_experiments.py --experiment transnas --seeds 10
 ```
 
-### Running All Experiments
+### Experiment 8: GATES Loss Function Comparison
+
+Verifies that using hinge ranking loss for GATES (instead of its original MSE) favors the baseline. Supports the fairness claim in §6.
+
+- **Models:** GATES (official protocol, 200 epochs, flat lr)
+- **Loss functions:** Hinge ranking (margin=0.1) vs MSE
+- **Seeds:** 20
+- **Output:** `gates_loss_comparison.json`
 
 ```bash
-# Full suite (~15 hours on Apple M-series, longer on CPU)
+python scripts/run_gates_loss_comparison.py
+```
+
+### Experiment 9: Additional Analyses (optional)
+
+Post-hoc analyses on saved results: training time comparison, scaling analysis, qualitative examples, and learned gate heatmaps.
+
+```bash
+python scripts/run_additional_analyses.py --results-dir experiments/publication_20260403_192039 --analysis all
+```
+
+### Running All Main Experiments
+
+```bash
+# Full suite (~15 hours on a modern workstation, longer on CPU-only)
 python scripts/run_experiments.py --experiment all --seeds 50
 
 # Quick validation (2 seeds, reduced fractions, ~2 hours)
@@ -430,10 +426,22 @@ python scripts/run_experiments.py --experiment all --quick
 
 ### Outputs
 
-- `results_<experiment>.json`: Raw metrics per (model, size, seed)
-- `tables/`: LaTeX tables (mean +/- std, bold best, underline second)
-- `figures/`: PDF+PNG sample efficiency curves, scatter plots, diagnostics
-- `statistical_tests.json`: Seed-paired Wilcoxon tests with Bonferroni correction (Demsar, 2006)
+All results are saved to `experiments/publication_<timestamp>/`:
+
+| File | Contents | Used in Paper |
+|------|----------|---------------|
+| `results_nb101.json` | Raw KT per (model, size, seed) for 12 models | Table 1, Figure 1, Table 5 |
+| `results_ablation.json` | Ablation variant metrics (50 seeds) | Table 2, Figures 3, 6, 8 |
+| `results_nb201.json` | NB-201 across 3 datasets (50 seeds) | Table 3, Figure 5 |
+| `results_nb301.json` | NB-301 DARTS surrogate (10 seeds) | Table 4 |
+| `results_transnas.json` | TransNAS 7 tasks (10 seeds) | Table 4 |
+| `results_ensemble.json` | Ensemble k=1,3,5,10 | Table 6, Figure 2 |
+| `results_diagnostics.json` | Mean α, active dims per training size | Figure 7 |
+| `statistical_tests.json` | Wilcoxon tests, Bonferroni correction | Table 1 caption, §6 |
+| `gates_loss_comparison.json` | GATES hinge vs MSE (20 seeds) | Appendix A |
+| `experiment_summary.json` | Run counts per experiment | Checklist |
+| `tables/` | Auto-generated LaTeX tables | Tables 1-6 |
+| `figures/` | Auto-generated PDF+PNG figures | Figures 1-8 |
 
 ---
 
@@ -469,8 +477,10 @@ gnn-na-search/
       device.py              # MPS/CUDA/CPU management + seed control
       config.py, logging.py, model_utils.py
   scripts/
-    run_experiments.py       # Full experiment runner (7 experiments) with resume
-    run_additional_analyses.py  # Post-hoc analyses and visualizations
+    run_experiments.py       # Main experiment runner (7 experiments) with resume
+    run_gates_loss_comparison.py  # GATES hinge vs MSE loss comparison
+    run_additional_analyses.py   # Post-hoc analyses and visualizations
+    setup_nb301.py           # NAS-Bench-301 ConfigSpace fix + model download
   tests/                     # 183 tests across 8 test files
   configs/                   # Hydra/YAML configurations
 ```
@@ -517,12 +527,11 @@ pytest tests/ -v
 12. White, C., et al. (2021). BANANAS: Bayesian Optimization with Neural Architectures for Neural Architecture Search. AAAI.
 13. Akhauri, Y., et al. (2024). Encodings for Prediction-based Neural Architecture Search. ICML.
 14. Kadlecova, G., et al. (2024). Surprisingly Strong Performance Prediction with Neural Graph Features. ICML.
-15. Ji, S., et al. (2025). Loss Functions for Predictor-based Neural Architecture Search. ICCV.
+15. Ji, H., et al. (2025). Loss Functions for Predictor-based Neural Architecture Search. ICCV.
 16. Dong, X. & Yang, Y. (2020). NAS-Bench-201: Extending the Scope of Reproducible Neural Architecture Search. ICLR.
-17. Siems, J., et al. (2021). NAS-Bench-301 and the Case for Surrogate Benchmarks for Neural Architecture Search.
+17. Siems, J., et al. (2020). NAS-Bench-301 and the Case for Surrogate Benchmarks for Neural Architecture Search. NeurIPS Workshop.
 18. Duan, Y., et al. (2021). TransNAS-Bench-101: Improving Transferability and Generalizability of Cross-Task Neural Architecture Search. CVPR.
 19. Demsar, J. (2006). Statistical Comparisons of Classifiers over Multiple Data Sets. JMLR.
-20. Smith, S. & Le, Q. (2018). A Disciplined Approach to Neural Network Hyper-Parameters. ICLR Workshop.
 
 ---
 

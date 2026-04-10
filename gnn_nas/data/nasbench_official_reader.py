@@ -61,10 +61,10 @@ class NASBenchOfficial:
     compatible with TensorFlow 2.x while maintaining full research integrity.
 
     Args:
-        dataset_file: Path to nasbench_full.tfrecord
+        dataset_file: Path to nasbench_only108.tfrecord
 
     Example:
-        >>> nasbench = NASBenchOfficial('data/nasbench_full.tfrecord')
+        >>> nasbench = NASBenchOfficial('data/nasbench_only108.tfrecord')
         >>> hashes = list(nasbench.hash_iterator())
         >>> fixed, computed = nasbench.get_metrics_from_hash(hashes[0])
     """
@@ -74,12 +74,12 @@ class NASBenchOfficial:
         Initialize with NAS-Bench-101 dataset file.
 
         Args:
-            dataset_file: Path to nasbench_full.tfrecord
+            dataset_file: Path to nasbench_only108.tfrecord
         """
         if not os.path.exists(dataset_file):
             raise FileNotFoundError(
                 f"NAS-Bench-101 file not found: {dataset_file}\n"
-                f"Download with: wget https://storage.googleapis.com/nasbench/nasbench_full.tfrecord"
+                f"Download with: wget https://storage.googleapis.com/nasbench/nasbench_only108.tfrecord"
             )
 
         self.dataset_file = dataset_file

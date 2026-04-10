@@ -47,8 +47,10 @@ omegaconf>=2.3.0
 pytest>=7.3.0
 pytest-cov>=4.1.0
 
+# --- NAS-Bench-101 Reader (not on PyPI, installed from GitHub) ---
+nasbench @ git+https://github.com/google-research/nasbench.git
+
 # =============================================================================
-# NOT on PyPI — install separately (see README.md):
-#   pip install git+https://github.com/google-research/nasbench.git
-#   git clone https://github.com/yawen-d/TransNASBench.git vendor/TransNASBench
+# TransNAS-Bench-101 API must be cloned separately (not pip-installable):
+#   git clone --depth 1 https://github.com/yawen-d/TransNASBench.git vendor/TransNASBench
 # =============================================================================

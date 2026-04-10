@@ -50,8 +50,8 @@ except ImportError:
     TRANSNAS_AVAILABLE = False
     TransNASBenchAPI = None
     logger.info(
-        "TransNAS-Bench not installed. Install with: pip install TransNASBench\n"
-        "Also download data from github.com/yawen-d/TransNASBench"
+        "TransNAS-Bench API not found. Install with:\n"
+        "  git clone --depth 1 https://github.com/yawen-d/TransNASBench.git vendor/TransNASBench"
     )
 
 
@@ -140,7 +140,8 @@ def load_transnas_graphs(
 
     if not TRANSNAS_AVAILABLE:
         raise ImportError(
-            "TransNAS-Bench not installed. Install with: pip install TransNASBench"
+            "TransNAS-Bench API not found. Install with:\n"
+            "  git clone --depth 1 https://github.com/yawen-d/TransNASBench.git vendor/TransNASBench"
         )
 
     if task not in TRANS_TASKS:

@@ -121,7 +121,7 @@ def download_models(version="1.0"):
         from nasbench301 import download_models as nb_download
         target_dir = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "data", "raw",
+            "data", "raw", "nb301",
         )
         os.makedirs(target_dir, exist_ok=True)
         nb_download(version, download_dir=target_dir)

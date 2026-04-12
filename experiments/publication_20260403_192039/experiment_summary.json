@@ -1,9 +1,0 @@
-{
-  "nb101_runs": 2400,
-  "ablation_runs": 1060,
-  "nb201_runs": 3600,
-  "nb301_runs": 120,
-  "transnas_runs": 1120,
-  "diagnostics": true,
-  "ensemble": true
-}

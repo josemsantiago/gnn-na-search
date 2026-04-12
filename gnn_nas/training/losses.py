@@ -396,18 +396,24 @@ class HingeRankingLoss(nn.Module):
     Based on ICCV 2025 research: HR shows stable advantages on overall
     ranking performance, especially with limited training data.
 
-    This is a pairwise ranking loss with hinge margin.
+    Pairwise ranking loss with hinge margin and optional pair subsampling.
+    When max_compare_ratio is set, at most max_compare_ratio * N pairs are
+    sampled per batch (matching the TA-GATES/GATES official protocol).
     """
 
-    def __init__(self, margin: float = 0.1):
+    def __init__(self, margin: float = 0.1, max_compare_ratio: float = None):
         """
         Initialize hinge ranking loss.
 
         Args:
-            margin: Minimum margin between correctly ordered pairs
+            margin: Minimum margin between correctly ordered pairs.
+            max_compare_ratio: If set, subsample at most ratio*N pairs per
+                               batch. Matches GATES/TA-GATES official config
+                               (default 4.0). None = use all pairs.
         """
         super().__init__()
         self.margin = margin
+        self.max_compare_ratio = max_compare_ratio
 
     def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """
@@ -428,21 +434,28 @@ class HingeRankingLoss(nn.Module):
             return predictions.sum() * 0.0
 
         # Efficient pairwise computation using broadcasting
-        # pred_diff[i,j] = pred[i] - pred[j]
         pred_diff = predictions.unsqueeze(1) - predictions.unsqueeze(0)
-        # target_diff[i,j] = target[i] - target[j]
         target_diff = targets.unsqueeze(1) - targets.unsqueeze(0)
 
-        # We want: if target[i] > target[j], then pred[i] > pred[j] + margin
-        # Loss = max(0, margin - pred_diff) when target_diff > 0
-
-        # Create mask for valid pairs (i > j in target)
+        # Valid pairs: target[i] > target[j]
         valid_mask = (target_diff > 0).float()
 
-        # Hinge loss: max(0, margin - pred_diff)
+        # Pair subsampling (matches GATES/TA-GATES official max_compare_ratio)
+        if self.max_compare_ratio is not None:
+            max_pairs = int(self.max_compare_ratio * n)
+            num_valid = int(valid_mask.sum().item())
+            if num_valid > max_pairs:
+                # Randomly subsample from valid pairs
+                valid_indices = valid_mask.nonzero(as_tuple=False)
+                perm = torch.randperm(num_valid, device=predictions.device)[:max_pairs]
+                subsample_mask = torch.zeros_like(valid_mask)
+                selected = valid_indices[perm]
+                subsample_mask[selected[:, 0], selected[:, 1]] = 1.0
+                valid_mask = subsample_mask
+
+        # Hinge loss: max(0, margin - pred_diff) for valid pairs
         hinge_losses = F.relu(self.margin - pred_diff) * valid_mask
 
-        # Average over valid pairs
         num_pairs = valid_mask.sum()
         if num_pairs == 0:
             return predictions.sum() * 0.0

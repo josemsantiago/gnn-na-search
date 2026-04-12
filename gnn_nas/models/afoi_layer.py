@@ -112,6 +112,9 @@ class AFOILayer(nn.Module):
         self.conceptor_C_init = conceptor_C  # stored for non-learnable modes
         self.ema_momentum = ema_momentum
 
+        # --- Op embedding override (set by backward flow during forward pass) ---
+        self._op_emb_override = None
+
         # --- Message transform (shared across all modes) ---
         self.W_msg = nn.Linear(hidden_dim, hidden_dim, bias=False)
 
@@ -192,15 +195,15 @@ class AFOILayer(nn.Module):
         op_indices_dst: torch.Tensor,
     ) -> torch.Tensor:
         """Compute the pair-specific gate residual (centered at 0)."""
-        src_emb = self.op_emb(op_indices_src)
-        dst_emb = self.op_emb(op_indices_dst)
+        src_emb = self._lookup_op_emb(op_indices_src)
+        dst_emb = self._lookup_op_emb(op_indices_dst)
         return self.pair_gate_mlp(torch.cat([src_emb, dst_emb], dim=-1))
 
     def _compute_scalar_gate(
         self, op_indices_dst: torch.Tensor,
     ) -> torch.Tensor:
         """Compute destination-only scalar gate (GATES-like)."""
-        return self.scalar_gate(self.op_emb(op_indices_dst))
+        return self.scalar_gate(self._lookup_op_emb(op_indices_dst))
 
     def _gate_scalar(
         self, op_src: torch.Tensor, op_dst: torch.Tensor, n_train: int,
@@ -380,8 +383,8 @@ class AFOILayer(nn.Module):
         foi_predictor.py which uses Linear -> ReLU -> Linear -> Sigmoid.
         We skip the final Tanh of pair_gate_mlp and apply sigmoid instead.
         """
-        src_emb = self.op_emb(op_src)
-        dst_emb = self.op_emb(op_dst)
+        src_emb = self._lookup_op_emb(op_src)
+        dst_emb = self._lookup_op_emb(op_dst)
         pair_input = torch.cat([src_emb, dst_emb], dim=-1)
         # Run through pair MLP layers manually, stopping before Tanh
         # pair_gate_mlp = [Linear, ReLU, Linear, Tanh]
@@ -390,12 +393,26 @@ class AFOILayer(nn.Module):
         h = self.pair_gate_mlp[2](h)            # Linear (pre-activation)
         return torch.sigmoid(h)                  # Sigmoid (not Tanh)
 
+    def _lookup_op_emb(self, op_indices: torch.Tensor) -> torch.Tensor:
+        """Get operation embeddings, using override if set during forward pass.
+
+        When backward flow provides refined per-type embeddings via
+        op_emb_override, indexes into those instead of self.op_emb.
+        Override shape: [num_ops, op_embed_dim] (same as self.op_emb.weight).
+        """
+        if self._op_emb_override is not None:
+            return self._op_emb_override[op_indices]
+        return self.op_emb(op_indices)
+
     def forward(
         self,
         x: torch.Tensor,
         edge_index: torch.Tensor,
         op_indices: torch.Tensor,
         n_train: int = 1000,
+        op_emb_override: Optional[torch.Tensor] = None,
+        vn_edge_mask: Optional[torch.Tensor] = None,
+        vn_gate_value: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         """
         Forward pass.
@@ -405,6 +422,13 @@ class AFOILayer(nn.Module):
             edge_index: Edge connectivity [2, num_edges]
             op_indices: Operation type per node [num_nodes]
             n_train: Number of training samples (controls gate complexity)
+            op_emb_override: Optional refined op embeddings [num_ops, op_embed_dim].
+                             When provided (e.g., from backward flow), used instead of
+                             the layer's own embedding lookup.
+            vn_edge_mask: Optional boolean mask [num_edges] — True for edges
+                          involving the virtual node.
+            vn_gate_value: Optional per-edge gate [num_edges, 1] — scales VN
+                           messages. Used by the VN auto-gate.
 
         Returns:
             Updated node features [num_nodes, hidden_dim]
@@ -412,39 +436,59 @@ class AFOILayer(nn.Module):
         src, dst = edge_index
         n = x.size(0)
 
-        # Compute messages
-        msgs = self.W_msg(x[src])
+        # Set op embedding override for this forward pass (used by _lookup_op_emb).
+        # This allows backward flow to inject refined per-type embeddings that
+        # all gate functions will use transparently.
+        self._op_emb_override = op_emb_override
 
-        # Compute gate based on mode
-        op_src = op_indices[src]
-        op_dst = op_indices[dst]
+        try:
+            # Compute messages
+            msgs = self.W_msg(x[src])
 
-        if self.gate_mode == GateMode.SCALAR:
-            gate = self._gate_scalar(op_src, op_dst, n_train)
-        elif self.gate_mode == GateMode.INTERPOLATED:
-            gate = self._gate_interpolated(op_src, op_dst, n_train)
-        elif self.gate_mode == GateMode.CONCRETE:
-            gate = self._gate_concrete(op_src, op_dst, n_train)
-        elif self.gate_mode == GateMode.CONCEPTOR:
-            gate = self._gate_conceptor(op_src, op_dst, n_train, msgs)
-        elif self.gate_mode == GateMode.NEUROMOD:
-            gate = self._gate_neuromod(op_src, op_dst, n_train, msgs)
-        elif self.gate_mode == GateMode.FOI:
-            gate = self._gate_foi(op_src, op_dst, n_train)
-        else:
-            raise ValueError(f"Unknown gate mode: {self.gate_mode}")
+            # Compute gate based on mode (gate functions use _lookup_op_emb internally)
+            op_src = op_indices[src]
+            op_dst = op_indices[dst]
 
-        # Apply gate to messages
-        gated_msgs = msgs * gate
+            if self.gate_mode == GateMode.SCALAR:
+                gate = self._gate_scalar(op_src, op_dst, n_train)
+            elif self.gate_mode == GateMode.INTERPOLATED:
+                gate = self._gate_interpolated(op_src, op_dst, n_train)
+            elif self.gate_mode == GateMode.CONCRETE:
+                gate = self._gate_concrete(op_src, op_dst, n_train)
+            elif self.gate_mode == GateMode.CONCEPTOR:
+                gate = self._gate_conceptor(op_src, op_dst, n_train, msgs)
+            elif self.gate_mode == GateMode.NEUROMOD:
+                gate = self._gate_neuromod(op_src, op_dst, n_train, msgs)
+            elif self.gate_mode == GateMode.FOI:
+                gate = self._gate_foi(op_src, op_dst, n_train)
+            else:
+                raise ValueError(f"Unknown gate mode: {self.gate_mode}")
 
-        # Aggregate
-        agg = scatter_add(gated_msgs, dst, dim=0, dim_size=n)
+            # Apply gate to messages
+            gated_msgs = msgs * gate
 
-        # Self-loop with operation gating
-        self_weight = self.self_gate(self.op_emb(op_indices))
-        out = agg + self_weight * x
+            # Apply VN auto-gate: scale messages involving virtual node
+            if vn_edge_mask is not None and vn_gate_value is not None:
+                # VN messages are scaled by the learned per-graph gate
+                # Non-VN messages pass through unchanged (multiplied by 1)
+                vn_scale = torch.where(
+                    vn_edge_mask.unsqueeze(-1),
+                    vn_gate_value,
+                    torch.ones_like(vn_gate_value),
+                )
+                gated_msgs = gated_msgs * vn_scale
 
-        return self.dropout_layer(F.relu(self.norm(out)))
+            # Aggregate
+            agg = scatter_add(gated_msgs, dst, dim=0, dim_size=n)
+
+            # Self-loop with operation gating
+            self_weight = self.self_gate(self._lookup_op_emb(op_indices))
+            out = agg + self_weight * x
+
+            return self.dropout_layer(F.relu(self.norm(out)))
+        finally:
+            # Always clear override after forward pass
+            self._op_emb_override = None
 
     def get_adaptive_regularization(self, n_train: int) -> torch.Tensor:
         """

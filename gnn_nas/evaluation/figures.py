@@ -17,19 +17,28 @@ from scipy.stats import kendalltau
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
 import seaborn as sns
 
 sns.set_style('whitegrid')
 sns.set_context('paper', font_scale=1.2)
+
+# Use a font that's guaranteed to be available
+_available_fonts = set(f.name for f in fm.fontManager.ttflist)
+_preferred_fonts = ['DejaVu Sans', 'Helvetica', 'Arial', 'Liberation Sans', 'sans-serif']
+_font_family = next((f for f in _preferred_fonts if f in _available_fonts), 'sans-serif')
+
 plt.rcParams.update({
     'figure.dpi': 300,
     'savefig.dpi': 300,
     'savefig.bbox': 'tight',
+    'font.family': _font_family,
     'font.size': 12,
     'axes.labelsize': 12,
     'xtick.labelsize': 10,
     'ytick.labelsize': 10,
     'legend.fontsize': 10,
+    'mathtext.default': 'regular',
 })
 
 

@@ -3,9 +3,9 @@
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
 [![PyTorch 2.0+](https://img.shields.io/badge/PyTorch-2.0+-red.svg)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests: 183 passing](https://img.shields.io/badge/tests-183%20passing-brightgreen.svg)]()
+[![Tests: 207 passing](https://img.shields.io/badge/tests-207%20passing-brightgreen.svg)]()
 
-A self-tuning graph neural network framework for neural architecture performance prediction. FORGE is the first predictor whose gate complexity adapts automatically to available training data, unifying insights from signal processing, shrinkage estimation, and reservoir computing into a single, theoretically grounded architecture.
+A self-configuring graph neural network framework for neural architecture performance prediction. FORGE integrates three innovations: (1) pre-aggregation pair-conditioned gating with Wiener/Tikhonov adaptive shrinkage, (2) an integrated backward flow stream that refines operation embeddings at each depth level, and (3) an operation-aware virtual node auto-gate that adapts VN contribution per graph. Together, these make FORGE the first NAS predictor whose complexity self-configures across benchmarks and data regimes.
 
 **Author:** Anonymous
 
@@ -32,7 +32,7 @@ Kendall's tau (mean ± std) over 50 random training seeds. All differences betwe
 | GCN | .480 ± .031 | .522 ± .016 | .559 ± .007 | .569 ± .007 | Kipf & Welling ICLR 2017 |
 | Random Forest | .426 ± .024 | .469 ± .016 | .536 ± .006 | .548 ± .004 | Classical baseline |
 
-All entries: Kendall's tau (mean ± std over 50 seeds). Bold = best. Seed-paired Wilcoxon signed-rank tests with Bonferroni correction determine statistical significance.
+All entries: Kendall's tau (mean ± std over 30 seeds). Bold = best. Seed-paired Wilcoxon signed-rank tests with Bonferroni correction determine statistical significance.
 
 ---
 
@@ -80,7 +80,7 @@ The formula is well-established in signal processing and statistics. What is nov
 
 **14. Comprehensive experiment infrastructure.** The experiment runner supports incremental saving with resume capability, automatic publication material generation (LaTeX tables, PDF/PNG figures, JSON statistical tests), seed-paired Wilcoxon significance tests with Bonferroni correction, and multi-model comparison across training fractions.
 
-**15. 183-test validation suite.** Mathematical correctness of all losses, metrics, and model components is verified by automated tests.
+**15. 207-test validation suite.** Mathematical correctness of all losses, metrics, and model components is verified by automated tests.
 
 ---
 
@@ -89,25 +89,30 @@ The formula is well-established in signal processing and statistics. What is nov
 ```
 Architecture DAG
        |
-       +-- Add Virtual Node (global information relay)
+       +-- Add Virtual Node (with auto-gate: learned per-graph control)
        |
        +-- Input Projection (op one-hot -> hidden, LayerNorm)
        |
-       +-- K AFOI Layers (forward: data flow direction)
-       |     For each edge (u -> v):
-       |       msg = W * h_u
-       |       g_base = sigmoid(linear(emb(op_v)))           [scalar, always active]
-       |       g_res = tanh(MLP(emb(op_u) || emb(op_v)))     [pair, zero-initialized]
-       |       C = exp(log_C)                                 [learned per layer]
-       |       conceptor_k = sigma_k / (sigma_k + C*log(d)/n) [adaptive filter]
-       |       gate = clamp(g_base + conceptor * g_res, 0, 1)
-       |       gated_msg = gate * msg
+       +-- For each layer l = 0..K-1:
+       |     |
+       |     +-- AFOI Layer (forward: data flow)
+       |     |     g_base = sigmoid(linear(emb(op_v)))           [scalar, always active]
+       |     |     g_res = tanh(MLP(emb(op_u) || emb(op_v)))     [pair, zero-initialized]
+       |     |     alpha_k = sigma_k / (sigma_k + C*log(d)/n)    [adaptive shrinkage]
+       |     |     gate = clamp(g_base + alpha * g_res, 0, 1)
+       |     |     VN messages *= gamma_G                         [VN auto-gate]
+       |     |
+       |     +-- AFOI Layer (reverse: gradient flow, independent weights)
+       |     |
+       |     +-- Backward GCN (lightweight, reversed edges, gradient-flow inductive bias)
+       |     |
+       |     +-- Embedding Refinement:
+       |           E_op^(l+1) = E_op^(l) + s * mask * MLP(E_op || ctx_fwd || ctx_bwd)
+       |           (refined embeddings flow to next layer's AFOI gates)
        |
-       +-- K AFOI Layers (reverse: gradient flow, independent weights)
+       +-- Mean Pooling (three streams: fwd, rev, bwd)
        |
-       +-- Mean Pooling (per direction)
-       |
-       +-- MLP Head (concat [fwd, rev] -> hidden -> prediction)
+       +-- MLP Head (concat [fwd, rev, bwd] -> hidden -> prediction)
        |
        v
   Predicted Performance (scalar)
@@ -128,20 +133,17 @@ The transition is continuous and automatic. No mode switching, no hyperparameter
 
 ## Training Protocol
 
-All models are trained under a unified protocol matching the community standard established by White et al. (NeurIPS 2021):
+Each model runs under its **own published best settings** for fair comparison:
 
-| Parameter | Value | Rationale |
-|-----------|-------|-----------|
-| Optimizer | Adam (lr=0.001) | Standard for GNN predictors |
-| Scheduler | Cosine annealing (T_max=100) | Implicit regularization without early stopping |
-| Epochs | 100 (fixed) | No early stopping; all models see the same number of updates |
-| Batch size | min(N, 4236) | Effectively full-batch at all training sizes used |
-| Loss | Hinge ranking loss (margin=0.1) | Optimizes ranking directly (Ji et al., 2025) |
-| Weight decay | 0.0 | Cosine annealing provides sufficient regularization |
-| Validation split | None | All N samples are used for training |
-| Evaluation | Kendall tau on held-out 10% test set | Standard ranking correlation metric |
+| Model | Epochs | LR Schedule | Loss | Source |
+|-------|--------|-------------|------|--------|
+| **FORGE** | 100 | Cosine annealing (T_max=100) | Hinge ranking (margin=0.1) | Ours |
+| **TA-GATES** | 200 | Flat (lr=0.001) | Hinge ranking (margin=0.1) | Ning et al. NeurIPS 2022 |
+| **GATES** | 200 | Flat (lr=0.001) | Hinge ranking (margin=0.1) | Ning et al. TPAMI 2023 |
+| **GIN, GAT, GCN** | 100 | Cosine annealing | Hinge ranking (margin=0.1) | Unified |
+| **Random Forest** | — | — | — | scikit-learn defaults |
 
-This protocol is applied identically to all models (except GATES official which uses 200 epochs with flat lr). No model-specific tuning, no early stopping, no validation-based selection.
+**Shared settings (all GNN models):** Adam optimizer (lr=0.001), full-batch gradient descent (batch size = min(N, 4236)), gradient clipping (max norm 1.0), dropout (p=0.1), no weight decay, no early stopping, no validation split, Kendall's tau evaluation on held-out 10% test set.
 
 ---
 
@@ -202,7 +204,7 @@ mkdir -p data/raw/{nb101,nb201,nb301,transnas}
 ### Step 5: Verify installation
 
 ```bash
-# Run test suite (should pass 183 tests)
+# Run test suite (should pass 207 tests)
 pytest tests/ -q
 
 # Quick experiment validation (2 seeds, ~1-2 hours)
@@ -229,13 +231,15 @@ python scripts/run_experiments.py --experiment all --quick
 ```python
 from gnn_nas.models import AFOIPredictor, GateMode, add_virtual_node
 
-# Create the full FORGE model
+# Create the full FORGE model (three-stream with backward flow + VN auto-gate)
 model = AFOIPredictor(
-    input_dim=6,        # 5 ops + 1 virtual node type
+    input_dim=6,            # 5 ops + 1 virtual node type
     hidden_dim=96,
     num_layers=5,
     num_ops=6,
     gate_mode=GateMode.CONCEPTOR,
+    use_backward_flow=True,   # Integrated backward flow stream
+    use_vn_auto_gate=True,    # Learned per-graph VN control
 )
 model.set_n_train(1000)  # Controls adaptive gate complexity
 
@@ -271,9 +275,10 @@ All models are independent, modular, and callable. Each can be instantiated, tra
 
 | Model | File | Description | Params |
 |-------|------|-------------|--------|
-| `AFOIPredictor` | `gnn_nas/models/afoi_predictor.py` | Our framework: adaptive pair gating, bidirectional | ~334K |
+| `AFOIPredictor` | `gnn_nas/models/afoi_predictor.py` | FORGE: adaptive pair gating + backward flow + VN auto-gate | ~530K (full) |
+| `TAGATESPredictor` | `gnn_nas/models/tagates_reimpl.py` | TA-GATES reimpl (Ning et al. NeurIPS 2022) for fair comparison | ~286K |
 | `FOIPredictor` | `gnn_nas/models/foi_predictor.py` | FOI v1: fixed pair gating, bidirectional | ~302K |
-| `GATESPredictor` | `gnn_nas/models/gates_reimpl.py` | Reimpl of Ning et al. TPAMI 2023 (3 documented deviations) | ~118K |
+| `GATESPredictor` | `gnn_nas/models/gates_reimpl.py` | GATES reimpl (Ning et al. TPAMI 2023) for fair comparison | ~118K |
 | `GINPredictor` | `gnn_nas/models/gin.py` | Graph Isomorphism Network baseline | ~245K |
 | `GATPredictor` | `gnn_nas/models/gat.py` | Graph Attention Network baseline | ~144K |
 | `GCNPredictor` | `gnn_nas/models/gcn.py` | Graph Convolutional Network baseline | ~143K |
@@ -308,44 +313,44 @@ FORGE is evaluated on 4 NAS benchmarks spanning tabular, surrogate, and cross-ta
 
 ## Experiments
 
-The full experiment suite consists of 9 experiments (7 main + 2 supplementary). All main experiments use the unified training protocol described above.
+The full experiment suite consists of 9 experiments (8 main + 1 supplementary). Each model runs under its OWN published best settings for fair comparison.
 
 ### Experiment 1: NAS-Bench-101 Main Comparison
 
-The primary result. 12 models (11 GNN + Random Forest), 4 training fractions (0.05%--1% of the search space, matching the small-N regime standard in the NAS predictor literature), 50 seeds per configuration.
+The primary result. 7 models, 4 training fractions (0.05%--1% of the search space), 30 seeds per configuration. Each model runs under its own best published settings.
 
-- **Total runs:** 12 models x 4 fractions x 50 seeds = 2,400
-- **Models:** FORGE+VN, FORGE, FORGE-scalar, FOI, GATES (official), GATES+VN (official), GATES (unified), GATES+VN (unified), GIN, GAT, GCN, RF
+- **Total runs:** 7 models x 4 fractions x 30 seeds = 840
+- **Models:** FORGE (full), TA-GATES (published protocol), GATES (published protocol), GIN, GAT, GCN, RF
 - **Training fractions:** 0.05%, 0.1%, 0.5%, 1% (small-N regime, matching GATES, GRAF, and Encodings survey conventions)
 - **Output:** LaTeX tables, sample efficiency curves, seed-paired Wilcoxon tests
 
 ```bash
-python scripts/run_experiments.py --experiment nb101 --seeds 50
+python scripts/run_experiments.py --experiment nb101 --seeds 30
 ```
 
 ### Experiment 2: Ablation Study
 
 Isolates each FORGE component on NB-101 at 0.5% training fraction.
 
-- **10 ablation variants:** FORGE (flagship), -pair gate, -adaptive gate (FOI), -bidirectional, -zero init, 11d features, MSE loss, +VN, GIN baseline, GATES baseline
+- **12 ablation variants:** FORGE (full), -backward flow, -VN auto-gate, -pair gate (scalar), -adaptive shrinkage (FOI), -bidirectional, -zero init, MSE loss, 11d features, TA-GATES baseline, GATES baseline, GIN baseline
 - **"Less is more" finding:** op-only (5d) vs. full features (11d)
 - **C sensitivity:** sweeps over the learned initialization
 
 ```bash
-python scripts/run_experiments.py --experiment ablation --seeds 50
+python scripts/run_experiments.py --experiment ablation --seeds 30
 ```
 
 ### Experiment 3: NAS-Bench-201 Cross-Dataset
 
 Tests generalization across 3 image classification tasks with different dataset complexities.
 
-- **Total runs:** 6 models x 3 datasets x 4 sizes x 50 seeds = 3,600
-- **Models:** FORGE+VN, FORGE, FOI, GATES, GIN, RF
+- **Total runs:** 6 models x 3 datasets x 4 sizes x 30 seeds = 2,160
+- **Models:** FORGE, AFOI (no bwd flow), TA-GATES, GATES, GIN, RF
 - **Datasets:** CIFAR-10, CIFAR-100, ImageNet-16-120
 - **Training sizes:** 50, 100, 200, 500 architectures
 
 ```bash
-python scripts/run_experiments.py --experiment nb201 --seeds 50
+python scripts/run_experiments.py --experiment nb201 --seeds 30
 ```
 
 ### Experiment 4: Ensemble Comparison
@@ -353,10 +358,10 @@ python scripts/run_experiments.py --experiment nb201 --seeds 50
 Compares ensembles of FORGE vs. GATES at varying ensemble sizes.
 
 - **Ensemble sizes:** k = 1, 3, 5, 10
-- **Methods:** FORGE (AFOI+VN) ensembles vs. GATES ensembles
+- **Methods:** FORGE ensembles vs. GATES ensembles
 
 ```bash
-python scripts/run_experiments.py --experiment ensemble --seeds 50
+python scripts/run_experiments.py --experiment ensemble --seeds 30
 ```
 
 ### Experiment 5: Adaptive Gate Diagnostics
@@ -417,12 +422,43 @@ python scripts/run_additional_analyses.py --results-dir experiments/publication_
 ### Running All Main Experiments
 
 ```bash
-# Full suite (~15 hours on a modern workstation, longer on CPU-only)
-python scripts/run_experiments.py --experiment all --seeds 50
+# Full reproduction (~20 hours on a modern workstation, longer on CPU-only)
+# This produces ALL results, tables, and figures reported in the paper.
+python scripts/run_experiments.py --experiment all --seeds 30
 
 # Quick validation (2 seeds, reduced fractions, ~2 hours)
+# Runs the same pipeline with minimal compute to verify everything works.
+# Produces the same output structure but with fewer seeds/sizes.
 python scripts/run_experiments.py --experiment all --quick
 ```
+
+**For reproducibility reviewers:** The `--quick` flag runs 2 seeds at 2 training sizes per benchmark. Results will differ from the paper (which uses 30 seeds) but the pipeline, models, and output structure are identical. A quick run confirms the code works end-to-end without requiring ~20 hours of compute.
+
+### Supplementary Experiments (run after main campaign)
+
+These experiments are NOT included in `--experiment all` and must be run separately after the main campaign finishes. They produce self-contained results files under `experiments/`.
+
+```bash
+# 1. Low-N Ablation (~3 hours, 300 runs)
+#    Runs the same 10 ablation variants at N=211 and N=423 (the small-data
+#    regime where FORGE has its largest lead). Answers: "Do FORGE's adaptive
+#    components (shrinkage, pair gating, backward flow) help at small N?"
+python scripts/run_low_n_ablation.py
+# Options: --seeds 15 --train-sizes 211 423 --variants forge_full no_adapt
+
+# 2. Parameter-Matched Control (~21 hours, 210 runs)
+#    Tests whether FORGE's advantage comes from architecture or param count.
+#    Runs FORGE at reduced capacity (matched to GATES/TA-GATES) and
+#    GATES/TA-GATES at expanded capacity (matched to FORGE) at two training
+#    sizes (N=2118 and N=4236).
+python scripts/run_param_matched_control.py
+# Options: --seeds 15 --train-sizes 2118 4236 --variants forge_tiny gates_large
+```
+
+Results:
+- `experiments/low_n_ablation_results.json` — Low-N ablation (Appendix)
+- `experiments/param_matched_control_results.json` — Parameter-matched control (Appendix)
+- `experiments/param_matched_control_results_summary.json` — Summary with headline comparisons
 
 ### Outputs
 
@@ -430,14 +466,15 @@ All results are saved to `experiments/publication_<timestamp>/`:
 
 | File | Contents | Used in Paper |
 |------|----------|---------------|
-| `results_nb101.json` | Raw KT per (model, size, seed) for 12 models | Table 1, Figure 1, Table 5 |
-| `results_ablation.json` | Ablation variant metrics (50 seeds) | Table 2, Figures 3, 6, 8 |
-| `results_nb201.json` | NB-201 across 3 datasets (50 seeds) | Table 3, Figure 5 |
+| `results_nb101.json` | Raw KT per (model, size, seed) for 7 models | Table 1, Figure 1, Table 5 |
+| `results_ablation.json` | Ablation variant metrics (30 seeds) | Table 2, Figures 3, 6, 8 |
+| `results_nb201.json` | NB-201 across 3 datasets (30 seeds) | Table 3, Figure 5 |
 | `results_nb301.json` | NB-301 DARTS surrogate (10 seeds) | Table 4 |
 | `results_transnas.json` | TransNAS 7 tasks (10 seeds) | Table 4 |
 | `results_ensemble.json` | Ensemble k=1,3,5,10 | Table 6, Figure 2 |
 | `results_diagnostics.json` | Mean α, active dims per training size | Figure 7 |
 | `statistical_tests.json` | Wilcoxon tests, Bonferroni correction | Table 1 caption, §6 |
+| `results_downstream_nas.json` | Predictor-guided search (20 seeds) | Table 5 (NEW) |
 | `gates_loss_comparison.json` | GATES hinge vs MSE (20 seeds) | Appendix A |
 | `experiment_summary.json` | Run counts per experiment | Checklist |
 | `tables/` | Auto-generated LaTeX tables | Tables 1-6 |
@@ -451,11 +488,13 @@ All results are saved to `experiments/publication_<timestamp>/`:
 gnn-na-search/
   gnn_nas/
     models/
-      afoi_layer.py          # Core AFOI layer (6 gate modes, learnable C per layer)
-      afoi_predictor.py      # AFOI predictor (bidirectional, VN-compatible)
+      afoi_layer.py          # Core AFOI layer (6 gate modes, learnable C per layer, op_emb_override, VN gate)
+      afoi_predictor.py      # FORGE predictor (two-stream or three-stream with backward flow + VN auto-gate)
+      backward_flow.py       # Backward GCN + per-layer embedding refinement
       gates_reimpl.py        # GATES reimplementation (dual-embedding + generic, 3 documented deviations)
+      tagates_reimpl.py      # TA-GATES reimplementation (forward-backward iterative embedding refinement)
       foi_predictor.py       # FOI v1 predictor (non-adaptive reference)
-      virtual_node.py        # Virtual node graph augmentation
+      virtual_node.py        # Virtual node augmentation + VNAutoGate (learned per-graph control)
       gin.py, gat.py, gcn.py # Standard GNN baselines
       base.py                # Base class and shared components
     data/
@@ -473,15 +512,20 @@ gnn-na-search/
       statistics.py          # Bootstrap CI, Wilcoxon, Bonferroni correction
       figures.py             # Publication figures (300 DPI, PDF+PNG)
       uncertainty.py         # MC Dropout, deep ensembles, calibration
+    search/
+      predictor_nas.py       # Predictor-guided NAS (top-K selection + hill-climbing)
     utils/
       device.py              # MPS/CUDA/CPU management + seed control
       config.py, logging.py, model_utils.py
   scripts/
-    run_experiments.py       # Main experiment runner (7 experiments) with resume
+    run_experiments.py       # Main experiment runner (8 experiments) with resume
+    run_low_n_ablation.py    # Low-N ablation: component contributions at N=211,423
+    run_param_matched_control.py  # Parameter-matched control: capacity fairness test
+    run_adhoc_settings.py    # Ad-hoc hyperparameter validation (5 seeds)
     run_gates_loss_comparison.py  # GATES hinge vs MSE loss comparison
     run_additional_analyses.py   # Post-hoc analyses and visualizations
     setup_nb301.py           # NAS-Bench-301 ConfigSpace fix + model download
-  tests/                     # 183 tests across 8 test files
+  tests/                     # 207 tests across 8 test files
   configs/                   # Hydra/YAML configurations
 ```
 
@@ -493,7 +537,7 @@ gnn-na-search/
 pytest tests/ -v
 ```
 
-183 tests covering: model forward/backward correctness, loss function behavior, metric computation against scipy baselines, graph conversion, feature extraction, exception handling, uncertainty quantification, and end-to-end integration.
+207 tests covering: model forward/backward correctness, loss function behavior, metric computation against scipy baselines, graph conversion, feature extraction, exception handling, uncertainty quantification, and end-to-end integration.
 
 ---
 

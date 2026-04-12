@@ -53,14 +53,18 @@ class GATESLayer(nn.Module):
 
     Official computation:
         support = W @ h
-        agg = adj @ support
+        agg = adj @ support  (or (adj+I) @ support if plus_I=True)
         h' = sigmoid(W_gate @ op_emb) * agg + support
+
+    Args:
+        plus_I: If True, add self-loops to aggregation (A+I). Used by
+                TA-GATES official config. Default False for GATES.
     """
 
-    def __init__(self, in_dim: int, out_dim: int, op_embed_dim: int = 48):
+    def __init__(self, in_dim: int, out_dim: int, op_embed_dim: int = 48,
+                 plus_I: bool = False):
         super().__init__()
-        # NOTE: Official DenseGraphFlow has bias=True by default (~128 extra params per layer).
-        # We omit it for simplicity (<0.5% of total params). Documented in paper Appendix A.
+        self.plus_I = plus_I
         self.weight = nn.Linear(in_dim, out_dim, bias=False)
         self.op_attention = nn.Linear(op_embed_dim, out_dim)
 
@@ -70,6 +74,8 @@ class GATESLayer(nn.Module):
 
         support = self.weight(x)
         agg = scatter_add(support[src], dst, dim=0, dim_size=n)
+        if self.plus_I:
+            agg = agg + support  # Include self in gated aggregation
         gate = torch.sigmoid(self.op_attention(op_emb))
 
         return gate * agg + support

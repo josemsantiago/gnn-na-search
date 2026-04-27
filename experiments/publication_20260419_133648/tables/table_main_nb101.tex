@@ -1,0 +1,18 @@
+\begin{table}[t]
+\centering
+\caption{NAS-Bench-101 main comparison. Kendall's $\tau$ (mean $\pm$ std) across training set sizes. Best per column in \textbf{bold}.}
+\label{tab:main_nb101}
+\begin{tabular}{lcccc}
+\toprule
+Model & $N$=211 (0.05%) & $N$=423 (0.1%) & $N$=2118 (0.5%) & $N$=4236 (1%) \\
+\midrule
+\textbf{FORGE (ours)} & \textbf{0.5990 $\pm$ 0.0162} & \textbf{0.6447 $\pm$ 0.0074} & \textbf{0.7022 $\pm$ 0.0024} & \textbf{0.7058 $\pm$ 0.0023} \\
+TA-GATES & 0.5713 $\pm$ 0.0178 & 0.6104 $\pm$ 0.0183 & 0.6708 $\pm$ 0.0103 & 0.6884 $\pm$ 0.0062 \\
+GATES & 0.5719 $\pm$ 0.0203 & 0.6136 $\pm$ 0.0131 & 0.6755 $\pm$ 0.0108 & 0.6979 $\pm$ 0.0077 \\
+GIN & 0.5489 $\pm$ 0.0164 & 0.5943 $\pm$ 0.0082 & 0.6558 $\pm$ 0.0049 & 0.6696 $\pm$ 0.0037 \\
+GAT & 0.4576 $\pm$ 0.0392 & 0.5146 $\pm$ 0.0339 & 0.5855 $\pm$ 0.0134 & 0.5949 $\pm$ 0.0129 \\
+GCN & 0.4823 $\pm$ 0.0293 & 0.5237 $\pm$ 0.0152 & 0.5601 $\pm$ 0.0059 & 0.5693 $\pm$ 0.0065 \\
+Random Forest & 0.4281 $\pm$ 0.0218 & 0.4703 $\pm$ 0.0168 & 0.5360 $\pm$ 0.0062 & 0.5487 $\pm$ 0.0044 \\
+\bottomrule
+\end{tabular}
+\end{table}

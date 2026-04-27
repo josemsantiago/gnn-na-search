@@ -54,7 +54,7 @@ class HardwareProfile:
     memory_per_graph_bytes: int    # estimated from model architecture
 
 
-def detect_hardware(model_hidden_dim: int = 96, avg_nodes: int = 8) -> HardwareProfile:
+def detect_hardware(model_hidden_dim: int = 128, avg_nodes: int = 8) -> HardwareProfile:
     """
     Detect hardware and compute optimal settings through actual measurement.
 

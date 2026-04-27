@@ -434,7 +434,7 @@ def run_scaling_analysis(
                     model = FOIPredictor(
                         input_dim=input_dim,
                         hidden_dim=cfg["hidden_dim"],
-                        op_embed_dim=32,
+                        op_embed_dim=48,
                         num_layers=cfg["num_layers"],
                         num_ops=5,
                         dropout=0.1,
@@ -651,7 +651,7 @@ def run_qualitative_analysis(
 
     input_dim = train_n[0].x.shape[1]
     model = FOIPredictor(
-        input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+        input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
         num_layers=5, num_ops=5, dropout=0.1,
     )
     loss_fn = HingeRankingLoss(margin=0.1)
@@ -899,7 +899,7 @@ def run_foi_analysis(
 
         input_dim = train_n[0].x.shape[1]
         model = FOIPredictor(
-            input_dim=input_dim, hidden_dim=96, op_embed_dim=32,
+            input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
             num_layers=5, num_ops=5, dropout=0.1,
         ).to(device)
 
@@ -951,7 +951,7 @@ def run_foi_analysis(
     # Self-loop gate analysis
     self_gate_values = {}
     model = FOIPredictor(
-        input_dim=5, hidden_dim=96, op_embed_dim=32,
+        input_dim=5, hidden_dim=128, op_embed_dim=48,
         num_layers=5, num_ops=5, dropout=0.1,
     ).to(device)
     # Retrain once more for self-gate

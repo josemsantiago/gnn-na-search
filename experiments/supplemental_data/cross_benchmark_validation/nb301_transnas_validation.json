@@ -1,0 +1,72 @@
+[
+  {
+    "bench": "NB301",
+    "N": 100,
+    "forge": 0.6309,
+    "gates": 0.594,
+    "delta": 0.0369
+  },
+  {
+    "bench": "NB301",
+    "N": 200,
+    "forge": 0.6489,
+    "gates": 0.6175,
+    "delta": 0.0313
+  },
+  {
+    "bench": "NB301",
+    "N": 500,
+    "forge": 0.6691,
+    "gates": 0.6462,
+    "delta": 0.0229
+  },
+  {
+    "bench": "NB301",
+    "N": 1000,
+    "forge": 0.6772,
+    "gates": 0.6613,
+    "delta": 0.016
+  },
+  {
+    "bench": "NB301",
+    "N": 2000,
+    "forge": 0.6765,
+    "gates": 0.6749,
+    "delta": 0.0016
+  },
+  {
+    "bench": "TransNAS",
+    "N": 100,
+    "forge": 0.5801,
+    "gates": 0.5708,
+    "delta": 0.0093
+  },
+  {
+    "bench": "TransNAS",
+    "N": 200,
+    "forge": 0.599,
+    "gates": 0.6003,
+    "delta": -0.0012
+  },
+  {
+    "bench": "TransNAS",
+    "N": 500,
+    "forge": 0.6203,
+    "gates": 0.6283,
+    "delta": -0.008
+  },
+  {
+    "bench": "TransNAS",
+    "N": 1000,
+    "forge": 0.6488,
+    "gates": 0.6357,
+    "delta": 0.0131
+  },
+  {
+    "bench": "TransNAS",
+    "N": 2000,
+    "forge": 0.7432,
+    "gates": 0.656,
+    "delta": 0.0873
+  }
+]

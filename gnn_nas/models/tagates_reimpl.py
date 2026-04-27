@@ -219,6 +219,20 @@ class TAGATESPredictor(nn.Module):
         mlp_layers.append(nn.Linear(prev_dim, 1))
         self.mlp = nn.Sequential(*mlp_layers)
 
+        # Apply official aw_nas init: uniform(-1/sqrt(out), 1/sqrt(out))
+        self._reset_parameters_official()
+
+    def _reset_parameters_official(self):
+        """Official aw_nas weight initialization."""
+        import math
+        for module in self.modules():
+            if isinstance(module, nn.Linear):
+                out_features = module.weight.shape[0]
+                stdv = 1.0 / math.sqrt(out_features)
+                module.weight.data.uniform_(-stdv, stdv)
+                if module.bias is not None:
+                    module.bias.data.uniform_(-stdv, stdv)
+
     def _get_param_op_mask(self, op_idx: torch.Tensor) -> torch.Tensor:
         """Create per-node mask: 1.0 for parametrized ops, 0.0 for others.
 

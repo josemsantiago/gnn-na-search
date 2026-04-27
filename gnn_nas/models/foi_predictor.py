@@ -44,9 +44,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch_geometric.nn import global_mean_pool
-from torch_geometric.data import Data, Batch
+from torch_geometric.data import Data
 from torch_scatter import scatter_add
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any
 
 
 class FOILayer(nn.Module):
@@ -174,8 +174,8 @@ class FOIPredictor(nn.Module):
     def __init__(
         self,
         input_dim: int = 5,
-        hidden_dim: int = 96,
-        op_embed_dim: int = 32,
+        hidden_dim: int = 128,
+        op_embed_dim: int = 48,
         num_layers: int = 5,
         num_ops: int = 5,
         global_dim: int = 0,

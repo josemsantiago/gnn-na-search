@@ -133,10 +133,7 @@ class NASBench201API:
         if not NATS_BENCH_AVAILABLE:
             raise DataNotFoundError(
                 path=str(self.data_path),
-                message=(
-                    "NATS-Bench package not installed. "
-                    "Install with: pip install nats_bench"
-                ),
+                data_type="NATS-Bench API (pip install nats_bench)",
             )
 
         if not self.data_path.exists():
@@ -159,8 +156,7 @@ class NASBench201API:
             logger.info(f"Loaded NATS-Bench with {len(self._api)} architectures")
         except Exception as e:
             raise DataLoadingError(
-                source=str(self.data_path),
-                message=f"Failed to load NATS-Bench API: {e}",
+                f"Failed to load NATS-Bench API from {self.data_path}: {e}",
             )
 
     def __len__(self) -> int:
@@ -231,7 +227,7 @@ class NASBench201API:
         except Exception as e:
             raise ArchitectureProcessingError(
                 arch_hash=str(index),
-                message=f"Failed to load architecture {index}: {e}",
+                reason=f"Failed to load architecture {index}: {e}",
             )
 
     def get_all_accuracies(
@@ -424,7 +420,7 @@ class NASBench201GraphConverter:
         if len(operations) != len(self.EDGE_CONNECTIONS):
             raise ArchitectureProcessingError(
                 arch_hash=str(operations),
-                message=f"Expected {len(self.EDGE_CONNECTIONS)} operations, got {len(operations)}",
+                reason=f"Expected {len(self.EDGE_CONNECTIONS)} operations, got {len(operations)}",
             )
 
         # Build adjacency

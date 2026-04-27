@@ -1,0 +1,616 @@
+{
+  "nb101": {
+    "size_211": {
+      "GAT": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 23.0,
+        "p_value": 1.1920928955078125e-06,
+        "effect_size": 0.9010752688172043,
+        "n_pairs": 30,
+        "p_corrected": 2.86102294921875e-05,
+        "significant": true
+      },
+      "GCN": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "GIN": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "RF": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 24.0,
+        "p_value": 1.4193356037139893e-06,
+        "effect_size": 0.896774193548387,
+        "n_pairs": 30,
+        "p_corrected": 3.406405448913574e-05,
+        "significant": true
+      }
+    },
+    "size_423": {
+      "GAT": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "GCN": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "GIN": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "RF": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      }
+    },
+    "size_2118": {
+      "GAT": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "GCN": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "GIN": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "RF": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      }
+    },
+    "size_4236": {
+      "GAT": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 19.0,
+        "p_value": 5.718320608139038e-07,
+        "effect_size": 0.9182795698924731,
+        "n_pairs": 30,
+        "p_corrected": 1.3723969459533691e-05,
+        "significant": true
+      },
+      "GCN": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "GIN": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "RF": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 4.470348358154297e-08,
+        "significant": true
+      }
+    }
+  },
+  "nb201": {
+    "size_50": {
+      "AFOI": {
+        "statistic": 132.0,
+        "p_value": 0.03841841779649258,
+        "effect_size": 0.432258064516129,
+        "n_pairs": 30,
+        "p_corrected": 0.7683683559298515,
+        "significant": false
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      },
+      "GIN": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      },
+      "RF": {
+        "statistic": 68.0,
+        "p_value": 0.0003800932317972183,
+        "effect_size": 0.7075268817204301,
+        "n_pairs": 30,
+        "p_corrected": 0.0076018646359443665,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      }
+    },
+    "size_100": {
+      "AFOI": {
+        "statistic": 167.0,
+        "p_value": 0.18396909348666668,
+        "effect_size": 0.2817204301075269,
+        "n_pairs": 30,
+        "p_corrected": 1.0,
+        "significant": false
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      },
+      "GIN": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      },
+      "RF": {
+        "statistic": 3.0,
+        "p_value": 9.313225746154785e-09,
+        "effect_size": 0.9870967741935484,
+        "n_pairs": 30,
+        "p_corrected": 1.862645149230957e-07,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      }
+    },
+    "size_200": {
+      "AFOI": {
+        "statistic": 76.0,
+        "p_value": 0.0007978975772857666,
+        "effect_size": 0.6731182795698925,
+        "n_pairs": 30,
+        "p_corrected": 0.015957951545715332,
+        "significant": true
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      },
+      "GIN": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      },
+      "RF": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      }
+    },
+    "size_500": {
+      "AFOI": {
+        "statistic": 107.0,
+        "p_value": 0.008705463260412216,
+        "effect_size": 0.5397849462365591,
+        "n_pairs": 30,
+        "p_corrected": 0.17410926520824432,
+        "significant": false
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      },
+      "GIN": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      },
+      "RF": {
+        "statistic": 0.0,
+        "p_value": 1.862645149230957e-09,
+        "effect_size": 1.0,
+        "n_pairs": 30,
+        "p_corrected": 3.725290298461914e-08,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 1.0,
+        "p_value": 3.725290298461914e-09,
+        "effect_size": 0.9956989247311828,
+        "n_pairs": 30,
+        "p_corrected": 7.450580596923828e-08,
+        "significant": true
+      }
+    }
+  },
+  "nb301": {
+    "size_500": {
+      "AFOI": {
+        "statistic": 13.0,
+        "p_value": 0.00537109375,
+        "effect_size": 0.7833333333333333,
+        "n_pairs": 15,
+        "p_corrected": 0.064453125,
+        "significant": false
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 6.103515625e-05,
+        "effect_size": 1.0,
+        "n_pairs": 15,
+        "p_corrected": 0.000732421875,
+        "significant": true
+      },
+      "GIN": {
+        "statistic": 0.0,
+        "p_value": 6.103515625e-05,
+        "effect_size": 1.0,
+        "n_pairs": 15,
+        "p_corrected": 0.000732421875,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 6.103515625e-05,
+        "effect_size": 1.0,
+        "n_pairs": 15,
+        "p_corrected": 0.000732421875,
+        "significant": true
+      }
+    },
+    "size_1000": {
+      "AFOI": {
+        "statistic": 18.0,
+        "p_value": 0.01507568359375,
+        "effect_size": 0.7,
+        "n_pairs": 15,
+        "p_corrected": 0.180908203125,
+        "significant": false
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 39.0,
+        "p_value": 0.25238037109375,
+        "effect_size": 0.35,
+        "n_pairs": 15,
+        "p_corrected": 1.0,
+        "significant": false
+      },
+      "GIN": {
+        "statistic": 7.0,
+        "p_value": 0.00115966796875,
+        "effect_size": 0.8833333333333333,
+        "n_pairs": 15,
+        "p_corrected": 0.013916015625,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 51.0,
+        "p_value": 0.638671875,
+        "effect_size": 0.15000000000000002,
+        "n_pairs": 15,
+        "p_corrected": 1.0,
+        "significant": false
+      }
+    },
+    "size_2000": {
+      "AFOI": {
+        "statistic": 40.0,
+        "p_value": 0.27685546875,
+        "effect_size": 0.33333333333333337,
+        "n_pairs": 15,
+        "p_corrected": 1.0,
+        "significant": false
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 6.103515625e-05,
+        "effect_size": 1.0,
+        "n_pairs": 15,
+        "p_corrected": 0.000732421875,
+        "significant": true
+      },
+      "GIN": {
+        "statistic": 0.0,
+        "p_value": 6.103515625e-05,
+        "effect_size": 1.0,
+        "n_pairs": 15,
+        "p_corrected": 0.000732421875,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 6.103515625e-05,
+        "effect_size": 1.0,
+        "n_pairs": 15,
+        "p_corrected": 0.000732421875,
+        "significant": true
+      }
+    }
+  },
+  "transnas": {
+    "size_100": {
+      "AFOI": {
+        "statistic": 51.0,
+        "p_value": 0.638671875,
+        "effect_size": 0.15000000000000002,
+        "n_pairs": 15,
+        "p_corrected": 1.0,
+        "significant": false
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 22.0,
+        "p_value": 0.0301513671875,
+        "effect_size": 0.6333333333333333,
+        "n_pairs": 15,
+        "p_corrected": 0.482421875,
+        "significant": false
+      },
+      "GIN": {
+        "statistic": 7.0,
+        "p_value": 0.00115966796875,
+        "effect_size": 0.8833333333333333,
+        "n_pairs": 15,
+        "p_corrected": 0.0185546875,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 45.0,
+        "p_value": 0.42120361328125,
+        "effect_size": 0.25,
+        "n_pairs": 15,
+        "p_corrected": 1.0,
+        "significant": false
+      }
+    },
+    "size_200": {
+      "AFOI": {
+        "statistic": 49.0,
+        "p_value": 0.5614013671875,
+        "effect_size": 0.18333333333333335,
+        "n_pairs": 15,
+        "p_corrected": 1.0,
+        "significant": false
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 29.0,
+        "p_value": 0.083251953125,
+        "effect_size": 0.5166666666666666,
+        "n_pairs": 15,
+        "p_corrected": 1.0,
+        "significant": false
+      },
+      "GIN": {
+        "statistic": 3.0,
+        "p_value": 0.00030517578125,
+        "effect_size": 0.95,
+        "n_pairs": 15,
+        "p_corrected": 0.0048828125,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 16.0,
+        "p_value": 0.01025390625,
+        "effect_size": 0.7333333333333334,
+        "n_pairs": 15,
+        "p_corrected": 0.1640625,
+        "significant": false
+      }
+    },
+    "size_500": {
+      "AFOI": {
+        "statistic": 27.0,
+        "p_value": 0.063720703125,
+        "effect_size": 0.55,
+        "n_pairs": 15,
+        "p_corrected": 1.0,
+        "significant": false
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 54.0,
+        "p_value": 0.76153564453125,
+        "effect_size": 0.09999999999999998,
+        "n_pairs": 15,
+        "p_corrected": 1.0,
+        "significant": false
+      },
+      "GIN": {
+        "statistic": 0.0,
+        "p_value": 6.103515625e-05,
+        "effect_size": 1.0,
+        "n_pairs": 15,
+        "p_corrected": 0.0009765625,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 1.0,
+        "p_value": 0.0001220703125,
+        "effect_size": 0.9833333333333333,
+        "n_pairs": 15,
+        "p_corrected": 0.001953125,
+        "significant": true
+      }
+    },
+    "size_1000": {
+      "AFOI": {
+        "statistic": 40.0,
+        "p_value": 0.27685546875,
+        "effect_size": 0.33333333333333337,
+        "n_pairs": 15,
+        "p_corrected": 1.0,
+        "significant": false
+      },
+      "GATES_OFFICIAL": {
+        "statistic": 0.0,
+        "p_value": 6.103515625e-05,
+        "effect_size": 1.0,
+        "n_pairs": 15,
+        "p_corrected": 0.0009765625,
+        "significant": true
+      },
+      "GIN": {
+        "statistic": 0.0,
+        "p_value": 6.103515625e-05,
+        "effect_size": 1.0,
+        "n_pairs": 15,
+        "p_corrected": 0.0009765625,
+        "significant": true
+      },
+      "TA_GATES_OFFICIAL": {
+        "statistic": 3.0,
+        "p_value": 0.00030517578125,
+        "effect_size": 0.95,
+        "n_pairs": 15,
+        "p_corrected": 0.0048828125,
+        "significant": true
+      }
+    }
+  }
+}

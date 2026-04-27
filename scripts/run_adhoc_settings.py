@@ -11,8 +11,7 @@ Variants tested:
     A_optimal:    All new settings (200ep, warmup=10, h=128, oe=48, bs=512, wd=1e-4)
     B_no_warmup:  Same but warmup=0
     C_no_wd:      Same but wd=0
-    D_old_dims:   Same training but old dims (h=96, oe=32)
-    E_more_epochs: 300 epochs (does more training help?)
+    D_small:      Same training but fewer layers (L=4) to test depth sensitivity
 
   GATES:
     F_gates_80ep:  80 epochs (official config)
@@ -137,23 +136,15 @@ def main():
     results['C_no_wd'] = run_variant('C_no_wd', forge_optimal,
                                       train_forge_no_wd, graphs_vn, device)
 
-    # D: Old dimensions (h=96, oe=32)
-    def forge_old_dims():
+    # D: Reduced dimensions (test whether smaller model is competitive)
+    def forge_small_dims():
         return AFOIPredictor(
-            input_dim=6, hidden_dim=96, op_embed_dim=32,
-            num_layers=5, num_ops=6, gate_mode=GateMode.CONCEPTOR,
+            input_dim=6, hidden_dim=128, op_embed_dim=48,
+            num_layers=4, num_ops=6, gate_mode=GateMode.CONCEPTOR,
             use_backward_flow=True, use_vn_auto_gate=True,
         )
-    results['D_old_dims'] = run_variant('D_old_dims', forge_old_dims,
-                                         train_forge_optimal, graphs_vn, device)
-
-    # E: 300 epochs
-    def train_forge_300ep(m, data, dev):
-        return train_gnn_model(m, data, dev, HingeRankingLoss(margin=0.1),
-                               max_epochs=300, weight_decay=1e-4,
-                               batch_size=512, warmup_epochs=10)
-    results['E_300ep'] = run_variant('E_300ep', forge_optimal,
-                                      train_forge_300ep, graphs_vn, device)
+    results['D_small'] = run_variant('D_small', forge_small_dims,
+                                      train_forge_optimal, graphs_vn, device)
 
     # === GATES VARIANTS ===
     log.info("\n--- GATES Variants ---")
@@ -223,7 +214,7 @@ def main():
 
     # Recommendations
     log.info("\n--- RECOMMENDATIONS ---")
-    forge_best = max(['A_optimal', 'B_no_warmup', 'C_no_wd', 'D_old_dims', 'E_300ep'],
+    forge_best = max(['A_optimal', 'B_no_warmup', 'C_no_wd', 'D_small'],
                       key=lambda k: np.mean(results[k]))
     gates_best = max(['F_gates_80ep', 'G_gates_200ep'],
                       key=lambda k: np.mean(results[k]))

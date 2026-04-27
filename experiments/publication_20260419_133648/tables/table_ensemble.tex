@@ -1,0 +1,20 @@
+\begin{table}[t]
+\centering
+\caption{Ensemble performance on NAS-Bench-101 (0.5\% training data).}
+\label{tab:ensemble}
+\begin{tabular}{llcccc}
+\toprule
+Model & $k$ & KT $\uparrow$ & Spearman $\uparrow$ & RMSE $\downarrow$ & P@1\% $\uparrow$ \\
+\midrule
+FORGE+VN & 1 & 0.7059 $\pm$ 0.0018 & 0.8865 $\pm$ 0.0014 & 0.0392 $\pm$ 0.0006 & 0.3050 $\pm$ 0.0232 \\
+ & 3 & 0.7263 $\pm$ 0.0014 & 0.9012 $\pm$ 0.0010 & 0.0388 $\pm$ 0.0002 & 0.3340 $\pm$ 0.0068 \\
+ & 5 & 0.7304 $\pm$ 0.0008 & 0.9040 $\pm$ 0.0005 & 0.0388 $\pm$ 0.0003 & 0.3498 $\pm$ 0.0072 \\
+ & 10 & 0.7339 $\pm$ 0.0000 & 0.9065 $\pm$ 0.0000 & 0.0386 $\pm$ 0.0000 & 0.3467 $\pm$ 0.0000 \\
+\midrule
+GATES & 1 & 0.6762 $\pm$ 0.0087 & 0.8641 $\pm$ 0.0071 & 0.0537 $\pm$ 0.0064 & 0.2980 $\pm$ 0.0129 \\
+ & 3 & 0.6927 $\pm$ 0.0039 & 0.8769 $\pm$ 0.0035 & 0.0503 $\pm$ 0.0049 & 0.3170 $\pm$ 0.0054 \\
+ & 5 & 0.6964 $\pm$ 0.0030 & 0.8797 $\pm$ 0.0024 & 0.0485 $\pm$ 0.0008 & 0.3153 $\pm$ 0.0072 \\
+ & 10 & 0.6999 $\pm$ 0.0000 & 0.8825 $\pm$ 0.0000 & 0.0487 $\pm$ 0.0000 & 0.3208 $\pm$ 0.0000 \\
+\bottomrule
+\end{tabular}
+\end{table}

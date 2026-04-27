@@ -1,0 +1,354 @@
+[
+  {
+    "benchmark": "NB101",
+    "N": 423,
+    "config": "winner_h64",
+    "kt_mean": 0.6467,
+    "kt_std": 0.0082,
+    "kt_seeds": [
+      0.6402,
+      0.6417,
+      0.6582
+    ],
+    "n_params": 254403,
+    "diag": {
+      "eff_h": 53,
+      "beta_mean": 0.753,
+      "C_width_init": 1.0,
+      "C_width_learned": 0.96,
+      "C_gate_init": 0.1,
+      "C_gate_learned": 0.11,
+      "h": 64
+    }
+  },
+  {
+    "benchmark": "NB101",
+    "N": 423,
+    "config": "winner_h96",
+    "kt_mean": 0.6483,
+    "kt_std": 0.0122,
+    "kt_seeds": [
+      0.6344,
+      0.6464,
+      0.664
+    ],
+    "n_params": 544731,
+    "diag": {
+      "eff_h": 76,
+      "beta_mean": 0.722,
+      "C_width_init": 1.0,
+      "C_width_learned": 0.99,
+      "C_gate_init": 0.1,
+      "C_gate_learned": 0.11,
+      "h": 96
+    }
+  },
+  {
+    "benchmark": "NB101",
+    "N": 423,
+    "config": "winner_h128",
+    "kt_mean": 0.6454,
+    "kt_std": 0.0142,
+    "kt_seeds": [
+      0.6264,
+      0.6493,
+      0.6606
+    ],
+    "n_params": 1001003,
+    "diag": {
+      "eff_h": 108,
+      "beta_mean": 0.766,
+      "C_width_init": 1.0,
+      "C_width_learned": 0.99,
+      "C_gate_init": 0.1,
+      "C_gate_learned": 0.11,
+      "h": 128
+    }
+  },
+  {
+    "benchmark": "NB101",
+    "N": 423,
+    "config": "old_defaults",
+    "kt_mean": 0.6355,
+    "kt_std": 0.0061,
+    "kt_seeds": [
+      0.6278,
+      0.6361,
+      0.6426
+    ],
+    "n_params": 1001003,
+    "diag": {
+      "eff_h": 18,
+      "beta_mean": 0.235,
+      "C_width_init": 50.0,
+      "C_width_learned": 47.22,
+      "C_gate_init": 10.0,
+      "C_gate_learned": 9.35,
+      "h": 128
+    }
+  },
+  {
+    "benchmark": "NB101",
+    "N": 2118,
+    "config": "winner_h64",
+    "kt_mean": 0.7052,
+    "kt_std": 0.0006,
+    "kt_seeds": [
+      0.706,
+      0.705,
+      0.7045
+    ],
+    "n_params": 254403,
+    "diag": {
+      "eff_h": 58,
+      "beta_mean": 0.883,
+      "C_width_init": 1.0,
+      "C_width_learned": 0.96,
+      "C_gate_init": 0.1,
+      "C_gate_learned": 0.2,
+      "h": 64
+    }
+  },
+  {
+    "benchmark": "NB101",
+    "N": 2118,
+    "config": "winner_h96",
+    "kt_mean": 0.6977,
+    "kt_std": 0.0006,
+    "kt_seeds": [
+      0.6968,
+      0.6982,
+      0.698
+    ],
+    "n_params": 544731,
+    "diag": {
+      "eff_h": 91,
+      "beta_mean": 0.896,
+      "C_width_init": 1.0,
+      "C_width_learned": 1.0,
+      "C_gate_init": 0.1,
+      "C_gate_learned": 0.2,
+      "h": 96
+    }
+  },
+  {
+    "benchmark": "NB101",
+    "N": 2118,
+    "config": "winner_h128",
+    "kt_mean": 0.6916,
+    "kt_std": 0.0028,
+    "kt_seeds": [
+      0.6931,
+      0.694,
+      0.6877
+    ],
+    "n_params": 1001003,
+    "diag": {
+      "eff_h": 121,
+      "beta_mean": 0.899,
+      "C_width_init": 1.0,
+      "C_width_learned": 1.01,
+      "C_gate_init": 0.1,
+      "C_gate_learned": 0.2,
+      "h": 128
+    }
+  },
+  {
+    "benchmark": "NB101",
+    "N": 2118,
+    "config": "old_defaults",
+    "kt_mean": 0.699,
+    "kt_std": 0.0025,
+    "kt_seeds": [
+      0.6986,
+      0.7022,
+      0.696
+    ],
+    "n_params": 1001003,
+    "diag": {
+      "eff_h": 56,
+      "beta_mean": 0.435,
+      "C_width_init": 50.0,
+      "C_width_learned": 41.43,
+      "C_gate_init": 10.0,
+      "C_gate_learned": 5.78,
+      "h": 128
+    }
+  },
+  {
+    "benchmark": "NB201_cifar10",
+    "N": 50,
+    "config": "winner_h64",
+    "kt_mean": 0.5513,
+    "kt_std": 0.029,
+    "kt_seeds": [
+      0.5631,
+      0.5115,
+      0.5794
+    ],
+    "n_params": 160585,
+    "diag": {
+      "eff_h": 35,
+      "beta_mean": 0.476,
+      "C_width_init": 1.0,
+      "C_width_learned": 0.99,
+      "C_gate_init": 0.1,
+      "C_gate_learned": 0.11,
+      "h": 64
+    }
+  },
+  {
+    "benchmark": "NB201_cifar10",
+    "N": 50,
+    "config": "winner_h96",
+    "kt_mean": 0.5118,
+    "kt_std": 0.0412,
+    "kt_seeds": [
+      0.507,
+      0.4639,
+      0.5645
+    ],
+    "n_params": 344209,
+    "diag": {
+      "eff_h": 44,
+      "beta_mean": 0.422,
+      "C_width_init": 1.0,
+      "C_width_learned": 1.0,
+      "C_gate_init": 0.1,
+      "C_gate_learned": 0.11,
+      "h": 96
+    }
+  },
+  {
+    "benchmark": "NB201_cifar10",
+    "N": 50,
+    "config": "winner_h128",
+    "kt_mean": 0.5162,
+    "kt_std": 0.0427,
+    "kt_seeds": [
+      0.5213,
+      0.4616,
+      0.5657
+    ],
+    "n_params": 631105,
+    "diag": {
+      "eff_h": 54,
+      "beta_mean": 0.416,
+      "C_width_init": 1.0,
+      "C_width_learned": 1.0,
+      "C_gate_init": 0.1,
+      "C_gate_learned": 0.11,
+      "h": 128
+    }
+  },
+  {
+    "benchmark": "NB201_cifar10",
+    "N": 50,
+    "config": "old_defaults",
+    "kt_mean": 0.5131,
+    "kt_std": 0.0759,
+    "kt_seeds": [
+      0.5518,
+      0.407,
+      0.5804
+    ],
+    "n_params": 631105,
+    "diag": {
+      "eff_h": 0,
+      "beta_mean": 0.045,
+      "C_width_init": 50.0,
+      "C_width_learned": 47.54,
+      "C_gate_init": 10.0,
+      "C_gate_learned": 9.51,
+      "h": 128
+    }
+  },
+  {
+    "benchmark": "NB201_cifar10",
+    "N": 200,
+    "config": "winner_h64",
+    "kt_mean": 0.6408,
+    "kt_std": 0.0113,
+    "kt_seeds": [
+      0.6359,
+      0.6301,
+      0.6564
+    ],
+    "n_params": 160585,
+    "diag": {
+      "eff_h": 41,
+      "beta_mean": 0.61,
+      "C_width_init": 1.0,
+      "C_width_learned": 0.99,
+      "C_gate_init": 0.1,
+      "C_gate_learned": 0.11,
+      "h": 64
+    }
+  },
+  {
+    "benchmark": "NB201_cifar10",
+    "N": 200,
+    "config": "winner_h96",
+    "kt_mean": 0.6295,
+    "kt_std": 0.008,
+    "kt_seeds": [
+      0.6352,
+      0.6181,
+      0.6351
+    ],
+    "n_params": 344209,
+    "diag": {
+      "eff_h": 66,
+      "beta_mean": 0.628,
+      "C_width_init": 1.0,
+      "C_width_learned": 0.99,
+      "C_gate_init": 0.1,
+      "C_gate_learned": 0.11,
+      "h": 96
+    }
+  },
+  {
+    "benchmark": "NB201_cifar10",
+    "N": 200,
+    "config": "winner_h128",
+    "kt_mean": 0.6232,
+    "kt_std": 0.0121,
+    "kt_seeds": [
+      0.6132,
+      0.6161,
+      0.6402
+    ],
+    "n_params": 631105,
+    "diag": {
+      "eff_h": 83,
+      "beta_mean": 0.585,
+      "C_width_init": 1.0,
+      "C_width_learned": 0.98,
+      "C_gate_init": 0.1,
+      "C_gate_learned": 0.11,
+      "h": 128
+    }
+  },
+  {
+    "benchmark": "NB201_cifar10",
+    "N": 200,
+    "config": "old_defaults",
+    "kt_mean": 0.6369,
+    "kt_std": 0.0165,
+    "kt_seeds": [
+      0.638,
+      0.6161,
+      0.6566
+    ],
+    "n_params": 631105,
+    "diag": {
+      "eff_h": 3,
+      "beta_mean": 0.123,
+      "C_width_init": 50.0,
+      "C_width_learned": 47.93,
+      "C_gate_init": 10.0,
+      "C_gate_learned": 9.51,
+      "h": 128
+    }
+  }
+]

@@ -11,7 +11,7 @@ Experiments
 1. NAS-Bench-101 Main Comparison
    Models: AFOIPredictor (FORGE+VN), FOIPredictor (FOI v1), GATESPredictor, GIN, GAT, GCN, RF
    Training sizes: GATES protocol fractions of the 381K pool
-   50 seeds per (model, size) pair
+   DEFAULT_SEEDS per (model, size) pair (configurable via --seeds)
 
 2. NAS-Bench-101 Ablation
    10 ablation variants isolating each FORGE component
@@ -58,7 +58,6 @@ from torch.optim import Adam
 from torch.optim.lr_scheduler import CosineAnnealingLR
 from torch_geometric.data import Data, Batch
 from torch_geometric.loader import DataLoader
-from torch_geometric.nn import global_mean_pool
 
 # ---------------------------------------------------------------------------
 # Project imports
@@ -95,7 +94,7 @@ from gnn_nas.evaluation.figures import (
 from gnn_nas.training.metrics import compute_metrics
 from gnn_nas.training.losses import HingeRankingLoss
 from gnn_nas.utils.device import get_device, set_seed, detect_hardware, print_hardware_summary, get_dataloader_kwargs
-from gnn_nas.utils.model_utils import auto_training_config
+from gnn_nas.utils.model_utils import auto_training_config, auto_K, auto_dropout, auto_h
 from gnn_nas.data.graph_converter import ArchitectureGraph
 
 # Models that require virtual node preprocessing (input_dim=6, num_ops=6)
@@ -178,7 +177,7 @@ WEIGHT_DECAY = 0.0  # no weight decay for unified protocol
 #   - batch_size=512 critical (full-batch gives too few gradient steps)
 #   - weight_decay=1e-4 helps (no-wd drops 0.003 KT)
 #   - warmup NOT needed (no-warmup matches or beats warmup=10)
-#   - hidden_dim/op_embed_dim increase negligible (+0.0004 KT)
+#   - h=64/oe=24 optimal (h=128/oe=48 increases params 4x with negligible KT gain)
 # GATES/TA-GATES: 200 epochs, flat LR, batch=512, max_compare_ratio=4.0
 
 # Batch size: full-batch for N <= MAX_BATCH_SIZE, capped for larger fractions.
@@ -540,7 +539,34 @@ def train_gnn_model(
     )
 
     model = model.to(device)
-    optimizer = Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
+
+    # FORGE adaptive parameters (log_C, log_C_width) need much higher LR
+    # because their gradients scale as ~1/N, making them effectively frozen
+    # under standard LR. We use a separate parameter group with N-compensated
+    # LR and no weight decay (these are regularization constants, not weights).
+    adaptive_param_names = {'log_C', 'log_C_width'}
+    adaptive_params = []
+    standard_params = []
+    for name, param in model.named_parameters():
+        if any(ap in name for ap in adaptive_param_names):
+            adaptive_params.append(param)
+        else:
+            standard_params.append(param)
+
+    if adaptive_params:
+        # N-compensated LR: gradient scales as 1/N, so we scale LR by sqrt(N)
+        # to partially compensate. Combined with a 10× base multiplier, this
+        # gives adaptive params ~10*sqrt(N) × faster learning.
+        # At N=50: 10*7 = 70×. At N=2118: 10*46 = 460×.
+        import math
+        n_train_est = len(train_graphs)
+        c_lr = lr * 10.0 * math.sqrt(max(n_train_est, 1))
+        optimizer = Adam([
+            {'params': standard_params, 'lr': lr, 'weight_decay': weight_decay},
+            {'params': adaptive_params, 'lr': c_lr, 'weight_decay': 0.0},
+        ])
+    else:
+        optimizer = Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
 
     # LR schedule: optional warmup + cosine annealing
     if warmup_epochs > 0:
@@ -624,7 +650,9 @@ def train_gnn_model_gates_official(
             targets = batch.y.squeeze(-1)
             loss = loss_fn(preds, targets)
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            # No gradient clipping — official aw_nas config has none.
+            # Our FORGE training (train_gnn_model) uses clip_grad_norm=1.0,
+            # but GATES/TA-GATES published protocol does not.
             optimizer.step()
 
     model.eval()
@@ -689,6 +717,8 @@ def evaluate_baseline_model(
 def create_gnn_model(
     model_name: str, input_dim: int, device: torch.device,
     has_io_nodes: bool = True,
+    num_layers: int = None,
+    dropout: float = None,
 ) -> nn.Module:
     """
     Instantiate a GNN model by name.
@@ -699,42 +729,50 @@ def create_gnn_model(
         device: Torch device.
         has_io_nodes: Whether the benchmark has distinguished input/output nodes.
                       True for NB-101, False for NB-201/TransNAS/NB-301.
+        num_layers: Auto-K computed layers (None falls back to model defaults).
+        dropout: Auto-dropout rate (None falls back to 0.1).
     """
     num_ops = input_dim  # op-only features: input_dim == num_ops
 
+    # FORGE defaults: auto-K and auto-dropout when provided, else sensible defaults
+    forge_K = num_layers if num_layers is not None else 5
+    forge_drop = dropout if dropout is not None else 0.1
+    # Baselines keep their published architectures (not auto-configured)
+    baseline_K_4 = 4  # GATES/GAT/GCN use 4 layers (published)
+    baseline_drop = 0.1
+
+    # FORGE universal config: h=64, oe=24, C_gate=0.1, C_width=1.0, ema=0.2
+    # All FORGE models use class defaults (set in AFOIPredictor/AFOILayer)
+    # Only num_layers (auto-K) and dropout (auto-dropout) are passed explicitly.
     if model_name == "AFOI_BF":
         # Full FORGE: backward flow + VN auto-gate (three-stream)
         return AFOIPredictor(
-            input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-            num_layers=5, num_ops=num_ops, dropout=0.1,
-            gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+            input_dim=input_dim,
+            num_layers=forge_K, num_ops=num_ops, dropout=forge_drop,
             use_backward_flow=True, use_vn_auto_gate=True,
         )
     elif model_name == "AFOI_BF_NOVN":
         # FORGE with backward flow, no VN auto-gate (ablation)
         return AFOIPredictor(
-            input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-            num_layers=5, num_ops=num_ops, dropout=0.1,
-            gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+            input_dim=input_dim,
+            num_layers=forge_K, num_ops=num_ops, dropout=forge_drop,
             use_backward_flow=True, use_vn_auto_gate=False,
         )
     elif model_name == "AFOI_VN":
         return AFOIPredictor(
-            input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-            num_layers=5, num_ops=num_ops, dropout=0.1,
-            gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+            input_dim=input_dim,
+            num_layers=forge_K, num_ops=num_ops, dropout=forge_drop,
         )
     elif model_name == "AFOI":
         return AFOIPredictor(
-            input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-            num_layers=5, num_ops=num_ops, dropout=0.1,
-            gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+            input_dim=input_dim,
+            num_layers=forge_K, num_ops=num_ops, dropout=forge_drop,
         )
     elif model_name == "AFOI_scalar":
         return AFOIPredictor(
-            input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-            num_layers=5, num_ops=num_ops, dropout=0.1,
-            gate_mode=GateMode.SCALAR, conceptor_C=10.0,
+            input_dim=input_dim,
+            num_layers=forge_K, num_ops=num_ops, dropout=forge_drop,
+            gate_mode=GateMode.SCALAR,
         )
     elif model_name in ("GATES", "GATES_VN"):
         # GATES under unified protocol: generic mode (Linear projection from one-hot)
@@ -914,6 +952,10 @@ def run_nb101_experiment(
     n_pool = len(graphs)
     log.info(f"NB101 pool size: {n_pool}")
 
+    # Auto-K: compute once from graph topology
+    forge_K = auto_K(graphs)
+    log.info(f"Auto-K: {forge_K} layers (from graph diameter)")
+
     # Evolutionary comparison: each model is a design decision
     gnn_models = [
         # --- Main comparison (each at its best settings) ---
@@ -969,24 +1011,27 @@ def run_nb101_experiment(
                         )
 
                         input_dim = train_n[0].x.shape[1]
-                        model = create_gnn_model(model_name, input_dim, device)
-                        n_params = sum(p.numel() for p in model.parameters())
 
-                        # Set n_train for adaptive models
-                        if hasattr(model, 'set_n_train'):
+                        if model_name in FORGE_MODELS:
+                            # FORGE: fully auto-configured
+                            # 1. Auto-K from graph topology (computed once above)
+                            # 2. Create model with auto-K, placeholder dropout
+                            model = create_gnn_model(
+                                model_name, input_dim, device,
+                                num_layers=forge_K, dropout=0.1,
+                            )
+                            n_params = sum(p.numel() for p in model.parameters())
                             model.set_n_train(train_size)
 
-                        if model_name in OFFICIAL_PROTOCOL_MODELS:
-                            # GATES/TA-GATES: their published protocol
-                            loss_fn = HingeRankingLoss(margin=0.1, max_compare_ratio=4.0)
-                            model = train_gnn_model_gates_official(
-                                model, train_n, device, loss_fn,
-                            )
-                        elif model_name in FORGE_MODELS:
-                            # FORGE: auto-configured training protocol
-                            # Training budget auto-scales with data/model ratio
+                            # 3. Auto-training config (epochs, wd, batch, dropout)
                             cfg = auto_training_config(train_size, n_params)
-                            loss_fn = HingeRankingLoss(margin=0.1)
+
+                            # 4. Apply auto-dropout to all layers
+                            for m in model.modules():
+                                if isinstance(m, nn.Dropout):
+                                    m.p = cfg["dropout"]
+
+                            loss_fn = HingeRankingLoss(margin=0.2)
                             model = train_gnn_model(
                                 model, train_n, device, loss_fn,
                                 max_epochs=cfg["epochs"],
@@ -995,6 +1040,18 @@ def run_nb101_experiment(
                                 warmup_epochs=cfg["warmup_epochs"],
                             )
                         else:
+                            model = create_gnn_model(model_name, input_dim, device)
+                            n_params = sum(p.numel() for p in model.parameters())
+                            if hasattr(model, 'set_n_train'):
+                                model.set_n_train(train_size)
+
+                        if model_name in OFFICIAL_PROTOCOL_MODELS:
+                            # GATES/TA-GATES: their published protocol
+                            loss_fn = HingeRankingLoss(margin=0.1, max_compare_ratio=4.0)
+                            model = train_gnn_model_gates_official(
+                                model, train_n, device, loss_fn,
+                            )
+                        elif model_name not in FORGE_MODELS:
                             # Unified protocol (GIN, GAT, GCN)
                             loss_fn = HingeRankingLoss(margin=0.1)
                             model = train_gnn_model(
@@ -1098,13 +1155,18 @@ def run_ablation_experiment(
     n_pool = len(graphs)
     train_size = max(10, int(n_pool * 0.005))  # 0.5%
 
+    # Auto-K: compute once from graph topology
+    forge_K = auto_K(graphs)
+    log.info(f"Auto-K (ablation): {forge_K} layers (from graph diameter)")
+
     variants = [
         "forge_full",       # Full FORGE: BF + VN auto-gate + pair gating + shrinkage (reference)
         "no_bwd_flow",      # FORGE without backward flow (two-stream)
         "no_vn_gate",       # FORGE without VN auto-gate
         "no_pair",          # FORGE-scalar: base gate only (no pair residual)
         "no_bidir",         # FORGE forward-only (no reverse direction)
-        "no_adapt",         # FOI with fixed pair gate (no adaptive shrinkage)
+        "no_adapt",         # FOI with fixed pair gate (no adaptive shrinkage α or β)
+        "no_beta",          # FORGE with α but no β (isolates hierarchical width shrinkage)
         "no_net2net",       # FORGE with random init (not zero-init residual)
         "mse_loss",         # FORGE with MSE loss instead of hinge
         "full_features",    # FORGE with 11d features instead of 5d op-only
@@ -1135,8 +1197,9 @@ def run_ablation_experiment(
                 use_hinge = variant != "mse_loss"
                 # VN is used for all FORGE variants (auto-gate controls it)
                 use_vn = variant in ("forge_full", "no_bwd_flow", "no_pair",
-                                     "no_bidir", "no_adapt", "no_net2net",
-                                     "mse_loss", "no_vn_gate")
+                                     "no_bidir", "no_adapt", "no_beta",
+                                     "no_net2net", "mse_loss", "full_features",
+                                     "no_vn_gate")
 
                 # Prepare data
                 if use_op_only:
@@ -1161,82 +1224,96 @@ def run_ablation_experiment(
                 if variant == "forge_full":
                     # Full FORGE: backward flow + VN auto-gate
                     model = AFOIPredictor(
-                        input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-                        num_layers=5, num_ops=num_ops, dropout=0.1,
-                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+                        input_dim=input_dim,
+                        num_layers=forge_K, num_ops=num_ops, dropout=0.1,
                         use_backward_flow=True, use_vn_auto_gate=True,
                     )
                 elif variant == "no_bwd_flow":
                     # FORGE without backward flow (two-stream only)
                     model = AFOIPredictor(
-                        input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-                        num_layers=5, num_ops=num_ops, dropout=0.1,
-                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+                        input_dim=input_dim,
+                        num_layers=forge_K, num_ops=num_ops, dropout=0.1,
                         use_backward_flow=False, use_vn_auto_gate=True,
                     )
                 elif variant == "no_vn_gate":
                     # FORGE without VN auto-gate (backward flow but no VN control)
                     model = AFOIPredictor(
-                        input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-                        num_layers=5, num_ops=num_ops, dropout=0.1,
-                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+                        input_dim=input_dim,
+                        num_layers=forge_K, num_ops=num_ops, dropout=0.1,
                         use_backward_flow=True, use_vn_auto_gate=False,
                     )
                 elif variant == "no_pair":
                     # FORGE-scalar: destination-only gating, with BF + VN gate
                     model = AFOIPredictor(
-                        input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-                        num_layers=5, num_ops=num_ops, dropout=0.1,
+                        input_dim=input_dim,
+                        num_layers=forge_K, num_ops=num_ops, dropout=0.1,
                         gate_mode=GateMode.SCALAR,
                         use_backward_flow=True, use_vn_auto_gate=True,
                     )
                 elif variant == "no_bidir":
-                    # Forward-only FORGE: uses BF + VN gate but no reverse direction
+                    # No-bidirectional ablation: disables the reverse AFOI stream.
+                    # Uses use_backward_flow=False to get a clean 2-stream (fwd+rev)
+                    # architecture, then freezes all reverse-layer parameters so
+                    # only the forward stream contributes learned representations.
+                    # The reverse stream outputs are deterministic (from frozen
+                    # init weights) rather than monkey-patching forward().
+                    # NOTE: This is not a pure single-stream model — the MLP head
+                    # still receives fwd+rev pooled features. A true forward-only
+                    # model would require a dedicated 1-stream architecture variant
+                    # in AFOIPredictor. This approach cleanly ablates learned
+                    # reverse-direction information without breaking
+                    # get_adaptive_regularization() or inflating capacity.
                     model = AFOIPredictor(
-                        input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-                        num_layers=5, num_ops=num_ops, dropout=0.1,
-                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
-                        use_backward_flow=True, use_vn_auto_gate=True,
+                        input_dim=input_dim,
+                        num_layers=forge_K, num_ops=num_ops, dropout=0.1,
+                        use_backward_flow=False, use_vn_auto_gate=True,
                     )
-                    def _fwd_only(data, _m=model):
-                        x = data.x
-                        edge_index = data.edge_index
-                        batch = data.batch if hasattr(data, 'batch') and data.batch is not None else \
-                                torch.zeros(x.size(0), dtype=torch.long, device=x.device)
-                        op_indices = _m._extract_op_indices(x)
-                        vn_mask, vn_gate = _m._compute_vn_gate(x, edge_index, batch)
-                        fwd = _m._encode_direction(x, edge_index, _m.fwd_layers, op_indices,
-                                                   vn_edge_mask=vn_mask, vn_gate_value=vn_gate)
-                        fwd_g = global_mean_pool(fwd, batch)
-                        # Triplicate fwd to match 3-stream MLP input dim
-                        return _m.mlp(torch.cat([fwd_g, fwd_g, fwd_g], dim=-1))
-                    model.forward = _fwd_only
+                    # Freeze all reverse-layer parameters so only fwd stream learns
+                    for param in model.rev_layers.parameters():
+                        param.requires_grad = False
                 elif variant == "no_net2net":
                     model = AFOIPredictor(
-                        input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-                        num_layers=5, num_ops=num_ops, dropout=0.1,
-                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+                        input_dim=input_dim,
+                        num_layers=forge_K, num_ops=num_ops, dropout=0.1,
                         use_backward_flow=True, use_vn_auto_gate=True,
                     )
                     # Randomize the pair residual init (break Net2Net)
                     for layer in list(model.fwd_layers) + list(model.rev_layers):
                         if hasattr(layer, 'pair_gate_mlp'):
                             nn.init.xavier_normal_(layer.pair_gate_mlp[-2].weight)
+                elif variant == "no_beta":
+                    # FORGE with α shrinkage but NO β (neuron width shrinkage disabled).
+                    # Isolates the contribution of hierarchical width shrinkage.
+                    model = AFOIPredictor(
+                        input_dim=input_dim,
+                        num_layers=forge_K, num_ops=num_ops, dropout=0.1,
+                        use_backward_flow=True, use_vn_auto_gate=True,
+                    )
+                    # Disable β: remove neuron_var tracking from all layers
+                    for layer in list(model.fwd_layers) + list(model.rev_layers):
+                        if hasattr(layer, 'log_C_width'):
+                            del layer.log_C_width
+                        if hasattr(layer, 'neuron_var'):
+                            del layer.neuron_var
+                        if hasattr(layer, 'neuron_var_count'):
+                            del layer.neuron_var_count
                 elif variant == "no_adapt":
                     model = FOIPredictor(
                         input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-                        num_layers=5, num_ops=num_ops, dropout=0.1,
+                        num_layers=forge_K, num_ops=num_ops, dropout=0.1,
                     )
                 elif variant == "gin_baseline":
                     model = GINPredictor(
                         input_dim=input_dim, hidden_dim=128, num_layers=5, dropout=0.1,
                     )
                 elif variant == "tagates_baseline":
+                    # NB-101 official config: 5 layers, 3 time steps, MLP=[200]
                     model = TAGATESPredictor(
                         input_dim=5, hidden_dim=128, op_embed_dim=48,
-                        num_layers=4, time_steps=3, update_scale=0.1,
+                        num_layers=5, time_steps=3, update_scale=0.1,
                         has_io_nodes=True, num_real_ops=3,
                         node_embed_dim=48, hid_dim=96, dropout=0.1,
+                        mlp_dims=[200], use_sigmoid=True,
                     )
                 elif variant == "gates_baseline":
                     model = GATESPredictor(
@@ -1252,9 +1329,8 @@ def run_ablation_experiment(
                     # to slice the first 5 dims for op-type identification.
                     nb101_num_ops = len(ArchitectureGraph.OPERATIONS)  # 5
                     model = AFOIPredictor(
-                        input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-                        num_layers=5, num_ops=nb101_num_ops, dropout=0.1,
-                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+                        input_dim=input_dim,
+                        num_layers=forge_K, num_ops=nb101_num_ops, dropout=0.1,
                         use_backward_flow=True, use_vn_auto_gate=True,
                     )
                 else:
@@ -1281,7 +1357,11 @@ def run_ablation_experiment(
                 else:
                     # FORGE variant: use auto_training_config
                     cfg = auto_training_config(train_size, n_params)
-                    loss_fn = HingeRankingLoss(margin=0.1) if use_hinge else nn.MSELoss()
+                    # Apply auto-dropout to all layers
+                    for m in model.modules():
+                        if isinstance(m, nn.Dropout):
+                            m.p = cfg["dropout"]
+                    loss_fn = HingeRankingLoss(margin=0.2) if use_hinge else nn.MSELoss()
                     model = train_gnn_model(
                         model, train_n, device, loss_fn,
                         max_epochs=cfg["epochs"],
@@ -1357,17 +1437,20 @@ def run_ablation_experiment(
                     input_dim = train_n[0].x.shape[1]
 
                     model = AFOIPredictor(
-                        input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-                        num_layers=5, num_ops=feat_num_ops, dropout=0.1,
-                        gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+                        input_dim=input_dim,
+                        num_layers=forge_K, num_ops=feat_num_ops, dropout=0.1,
                     )
                     if hasattr(model, 'set_n_train'):
                         model.set_n_train(lim_train_size)
 
                     t_start = time.time()
-                    loss_fn = HingeRankingLoss(margin=0.1)
+                    loss_fn = HingeRankingLoss(margin=0.2)
                     n_params_lim = sum(p.numel() for p in model.parameters())
                     cfg = auto_training_config(lim_train_size, n_params_lim)
+                    # Apply auto-dropout to all layers
+                    for m in model.modules():
+                        if isinstance(m, nn.Dropout):
+                            m.p = cfg["dropout"]
                     model = train_gnn_model(
                         model, train_n, device, loss_fn,
                         max_epochs=cfg["epochs"],
@@ -1432,17 +1515,21 @@ def run_ablation_experiment(
                     input_dim = train_n[0].x.shape[1]
 
                     model = AFOIPredictor(
-                        input_dim=input_dim, hidden_dim=128, op_embed_dim=48,
-                        num_layers=5, num_ops=input_dim, dropout=0.1,
-                        gate_mode=GateMode.CONCEPTOR, conceptor_C=c_val,
+                        input_dim=input_dim,
+                        num_layers=forge_K, num_ops=input_dim, dropout=0.1,
+                        conceptor_C=c_val,
                     )
                     if hasattr(model, 'set_n_train'):
                         model.set_n_train(c_train_size)
 
                     t_start = time.time()
-                    loss_fn = HingeRankingLoss(margin=0.1)
+                    loss_fn = HingeRankingLoss(margin=0.2)
                     n_params_c = sum(p.numel() for p in model.parameters())
                     cfg = auto_training_config(c_train_size, n_params_c)
+                    # Apply auto-dropout to all layers
+                    for m in model.modules():
+                        if isinstance(m, nn.Dropout):
+                            m.p = cfg["dropout"]
                     model = train_gnn_model(
                         model, train_n, device, loss_fn,
                         max_epochs=cfg["epochs"],
@@ -1538,6 +1625,10 @@ def run_nb201_experiment(
         graphs = load_nb201_graphs(ds_name, logger=log)
         log.info(f"  Loaded {len(graphs)} architectures for {ds_name}")
 
+        # Auto-K: compute once per dataset from graph topology
+        forge_K = auto_K(graphs)
+        log.info(f"  Auto-K ({ds_name}): {forge_K} layers (from graph diameter)")
+
         for train_size in train_sizes:
             for model_name in all_models:
                 for seed in range(n_seeds):
@@ -1568,7 +1659,13 @@ def run_nb201_experiment(
                             input_dim = train_n[0].x.shape[1]
                             t_start = time.time()
                             # NB-201: no distinguished input/output nodes
-                            model = create_gnn_model(model_name, input_dim, device, has_io_nodes=False)
+                            if model_name in FORGE_MODELS:
+                                model = create_gnn_model(
+                                    model_name, input_dim, device,
+                                    has_io_nodes=False, num_layers=forge_K, dropout=0.1,
+                                )
+                            else:
+                                model = create_gnn_model(model_name, input_dim, device, has_io_nodes=False)
                             n_params = sum(p.numel() for p in model.parameters())
 
                             if hasattr(model, 'set_n_train'):
@@ -1581,7 +1678,11 @@ def run_nb201_experiment(
                                 )
                             elif model_name in FORGE_MODELS:
                                 cfg = auto_training_config(train_size, n_params)
-                                loss_fn = HingeRankingLoss(margin=0.1)
+                                # Apply auto-dropout to all layers
+                                for m in model.modules():
+                                    if isinstance(m, nn.Dropout):
+                                        m.p = cfg["dropout"]
+                                loss_fn = HingeRankingLoss(margin=0.2)
                                 model = train_gnn_model(
                                     model, train_n, device, loss_fn,
                                     max_epochs=cfg["epochs"],
@@ -1690,20 +1791,24 @@ def run_ensemble_experiment(
     results_path = os.path.join(output_dir, "results_ensemble.json")
     results = load_results(results_path)
 
-    n_seeds = QUICK_SEEDS if quick else min(seeds, 10)  # 10 seeds per model
+    n_seeds = QUICK_SEEDS if quick else min(seeds, 15)  # 15 seeds per model
     graphs = load_nb101_graphs(logger=log)
     n_pool = len(graphs)
     train_size = max(10, int(n_pool * 0.005))  # 0.5%
 
+    # Auto-K: compute once from graph topology
+    forge_K = auto_K(graphs)
+    log.info(f"Auto-K (ensemble): {forge_K} layers (from graph diameter)")
+
     # Models to compare
     model_configs = {
         "FORGE_VN": {
-            "create": lambda dim: AFOIPredictor(
-                input_dim=dim, hidden_dim=128, op_embed_dim=48,
-                num_layers=5, num_ops=dim, dropout=0.1,
-                gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+            "create": lambda dim, _k=forge_K: AFOIPredictor(
+                input_dim=dim,
+                num_layers=_k, num_ops=dim, dropout=0.1,
             ),
             "use_vn": True,
+            "is_forge": True,
         },
         "GATES": {
             "create": lambda dim: GATESPredictor(
@@ -1713,6 +1818,7 @@ def run_ensemble_experiment(
                 hid_dim=96, dropout=0.1,
             ),
             "use_vn": False,
+            "is_forge": False,
         },
     }
 
@@ -1751,8 +1857,27 @@ def run_ensemble_experiment(
                 model.set_n_train(train_size)
 
             t_start = time.time()
-            loss_fn = HingeRankingLoss(margin=0.1)
-            model = train_gnn_model(model, train_n, device, loss_fn)
+            n_params = sum(p.numel() for p in model.parameters())
+
+            if cfg.get("is_forge", False):
+                loss_fn = HingeRankingLoss(margin=0.2)
+                # FORGE: auto-configured training
+                tcfg = auto_training_config(train_size, n_params)
+                # Apply auto-dropout to all layers
+                for m in model.modules():
+                    if isinstance(m, nn.Dropout):
+                        m.p = tcfg["dropout"]
+                model = train_gnn_model(
+                    model, train_n, device, loss_fn,
+                    max_epochs=tcfg["epochs"],
+                    weight_decay=tcfg["weight_decay"],
+                    batch_size=tcfg["batch_size"],
+                    warmup_epochs=tcfg["warmup_epochs"],
+                )
+            else:
+                # GATES: published protocol (200 epochs, flat LR, max_compare_ratio=4.0)
+                loss_fn = HingeRankingLoss(margin=0.1, max_compare_ratio=4.0)
+                model = train_gnn_model_gates_official(model, train_n, device, loss_fn)
 
             # Get de-normalized predictions
             hw = _get_hw()
@@ -1890,6 +2015,10 @@ def run_diagnostics_experiment(
     graphs = load_nb101_graphs(logger=log)
     n_pool = len(graphs)
 
+    # Auto-K: compute once from graph topology
+    forge_K = auto_K(graphs)
+    log.info(f"Auto-K (diagnostics): {forge_K} layers (from graph diameter)")
+
     # --- Part 1: Conceptor alpha vs N ---
     log.info("\n--- Part 1: Conceptor alpha vs training size ---")
     fracs = QUICK_FRACTIONS if quick else GATES_FRACTIONS
@@ -1915,14 +2044,26 @@ def run_diagnostics_experiment(
             )
 
             model = AFOIPredictor(
-                input_dim=6, hidden_dim=128, op_embed_dim=48,
-                num_layers=5, num_ops=6, dropout=0.1,
-                gate_mode=GateMode.CONCEPTOR, conceptor_C=10.0,
+                input_dim=6,
+                num_layers=forge_K, num_ops=6, dropout=0.1,
             ).to(device)
             model.set_n_train(train_size)
 
-            loss_fn = HingeRankingLoss(margin=0.1)
-            model = train_gnn_model(model, train_n, device, loss_fn)
+            n_params = sum(p.numel() for p in model.parameters())
+            cfg = auto_training_config(train_size, n_params)
+            # Apply auto-dropout to all layers
+            for m in model.modules():
+                if isinstance(m, nn.Dropout):
+                    m.p = cfg["dropout"]
+
+            loss_fn = HingeRankingLoss(margin=0.2)
+            model = train_gnn_model(
+                model, train_n, device, loss_fn,
+                max_epochs=cfg["epochs"],
+                weight_decay=cfg["weight_decay"],
+                batch_size=cfg["batch_size"],
+                warmup_epochs=cfg["warmup_epochs"],
+            )
             metrics = evaluate_gnn_model(model, test_n, device, mu, sigma)
 
             # Extract diagnostics
@@ -2067,7 +2208,7 @@ def run_nb301_experiment(
     results_path = os.path.join(output_dir, "results_nb301.json")
     results = load_results(results_path)
 
-    n_seeds = QUICK_SEEDS if quick else min(seeds, 10)
+    n_seeds = QUICK_SEEDS if quick else min(seeds, 15)
     n_samples = 1000 if quick else 10000
 
     # NB301 has 7 ops + 3 special types = 10 node types
@@ -2085,6 +2226,10 @@ def run_nb301_experiment(
     graphs = load_nb301_graphs(surrogate_dir, n_samples=n_samples, seed=0, logger=log)
     n_pool = len(graphs)
     log.info(f"NB-301 pool: {n_pool} sampled architectures")
+
+    # Auto-K: compute once from graph topology
+    forge_K = auto_K(graphs)
+    log.info(f"Auto-K (NB-301): {forge_K} layers (from graph diameter)")
 
     for train_size in train_sizes:
         log.info(f"\n--- NB-301 training size: {train_size} ---")
@@ -2112,7 +2257,13 @@ def run_nb301_experiment(
                 try:
                     t_start = time.time()
                     # NB-301 DARTS: io nodes exist but at non-standard indices; use unified mode
-                    model = create_gnn_model(model_name, input_dim, device, has_io_nodes=False)
+                    if model_name in FORGE_MODELS:
+                        model = create_gnn_model(
+                            model_name, input_dim, device,
+                            has_io_nodes=False, num_layers=forge_K, dropout=0.1,
+                        )
+                    else:
+                        model = create_gnn_model(model_name, input_dim, device, has_io_nodes=False)
                     n_params = sum(p.numel() for p in model.parameters())
                     if hasattr(model, 'set_n_train'):
                         model.set_n_train(train_size)
@@ -2124,7 +2275,11 @@ def run_nb301_experiment(
                         )
                     elif model_name in FORGE_MODELS:
                         cfg = auto_training_config(train_size, n_params)
-                        loss_fn = HingeRankingLoss(margin=0.1)
+                        # Apply auto-dropout to all layers
+                        for m in model.modules():
+                            if isinstance(m, nn.Dropout):
+                                m.p = cfg["dropout"]
+                        loss_fn = HingeRankingLoss(margin=0.2)
                         model = train_gnn_model(
                             model, train_n, device, loss_fn,
                             max_epochs=cfg["epochs"],
@@ -2191,7 +2346,7 @@ def run_transnas_experiment(
     results_path = os.path.join(output_dir, "results_transnas.json")
     results = load_results(results_path)
 
-    n_seeds = QUICK_SEEDS if quick else min(seeds, 10)
+    n_seeds = QUICK_SEEDS if quick else min(seeds, 15)
     data_path = os.path.join(str(PROJECT_ROOT), "data", "raw", "transnas", "transnas-bench_v10141024.pth")
 
     if not os.path.exists(data_path):
@@ -2212,6 +2367,10 @@ def run_transnas_experiment(
             continue
 
         n_pool = len(graphs)
+
+        # Auto-K: compute once per task from graph topology
+        forge_K = auto_K(graphs)
+        log.info(f"  Auto-K ({task}): {forge_K} layers (from graph diameter)")
 
         for train_size in train_sizes:
             if train_size >= n_pool * 0.8:
@@ -2239,7 +2398,13 @@ def run_transnas_experiment(
                     try:
                         t_start = time.time()
                         # TransNAS: no distinguished input/output nodes
-                        model = create_gnn_model(model_name, input_dim, device, has_io_nodes=False)
+                        if model_name in FORGE_MODELS:
+                            model = create_gnn_model(
+                                model_name, input_dim, device,
+                                has_io_nodes=False, num_layers=forge_K, dropout=0.1,
+                            )
+                        else:
+                            model = create_gnn_model(model_name, input_dim, device, has_io_nodes=False)
                         n_params = sum(p.numel() for p in model.parameters())
                         if hasattr(model, 'set_n_train'):
                             model.set_n_train(train_size)
@@ -2251,7 +2416,11 @@ def run_transnas_experiment(
                             )
                         elif model_name in FORGE_MODELS:
                             cfg = auto_training_config(train_size, n_params)
-                            loss_fn = HingeRankingLoss(margin=0.1)
+                            # Apply auto-dropout to all layers
+                            for m in model.modules():
+                                if isinstance(m, nn.Dropout):
+                                    m.p = cfg["dropout"]
+                            loss_fn = HingeRankingLoss(margin=0.2)
                             model = train_gnn_model(
                                 model, train_n, device, loss_fn,
                                 max_epochs=cfg["epochs"],
@@ -2321,7 +2490,7 @@ def run_downstream_nas_experiment(
 
     n_seeds = QUICK_SEEDS if quick else min(seeds, 20)
     hw = detect_hardware()
-    device = torch.device(hw.device_type)
+    device = hw.device
 
     search_models = ["AFOI_BF", "AFOI", "TA_GATES_OFFICIAL", "GATES_OFFICIAL", "GIN"]
     k_values = [10, 50, 100, 500]
@@ -2333,6 +2502,10 @@ def run_downstream_nas_experiment(
         nb101_graphs = make_op_only(nb101_graphs)
         n_pool = len(nb101_graphs)
         train_size = max(10, int(n_pool * 0.001))  # 0.1% = ~424
+
+        # Auto-K: compute once from graph topology
+        forge_K = auto_K(nb101_graphs)
+        log.info(f"Auto-K (downstream NB-101): {forge_K} layers (from graph diameter)")
 
         for model_name in search_models:
             for seed in range(n_seeds):
@@ -2356,15 +2529,37 @@ def run_downstream_nas_experiment(
                     train_n, test_n, mu, sigma = z_normalize_targets(train_g, test_g)
                     input_dim = train_n[0].x.shape[1]
 
-                    model = create_gnn_model(model_name, input_dim=input_dim, device=device,
-                                             has_io_nodes=True)
+                    if model_name in FORGE_MODELS:
+                        model = create_gnn_model(
+                            model_name, input_dim=input_dim, device=device,
+                            has_io_nodes=True, num_layers=forge_K, dropout=0.1,
+                        )
+                    else:
+                        model = create_gnn_model(model_name, input_dim=input_dim, device=device,
+                                                 has_io_nodes=True)
                     if hasattr(model, 'set_n_train'):
                         model.set_n_train(train_size)
 
-                    loss_fn = HingeRankingLoss(margin=0.1)
                     if model_name in ("GATES_OFFICIAL", "TA_GATES_OFFICIAL"):
+                        loss_fn = HingeRankingLoss(margin=0.1)
                         model = train_gnn_model_gates_official(model, train_n, device, loss_fn)
+                    elif model_name in FORGE_MODELS:
+                        loss_fn = HingeRankingLoss(margin=0.2)
+                        n_params = sum(p.numel() for p in model.parameters())
+                        cfg = auto_training_config(train_size, n_params)
+                        # Apply auto-dropout to all layers
+                        for m in model.modules():
+                            if isinstance(m, nn.Dropout):
+                                m.p = cfg["dropout"]
+                        model = train_gnn_model(
+                            model, train_n, device, loss_fn,
+                            max_epochs=cfg["epochs"],
+                            weight_decay=cfg["weight_decay"],
+                            batch_size=cfg["batch_size"],
+                            warmup_epochs=cfg["warmup_epochs"],
+                        )
                     else:
+                        loss_fn = HingeRankingLoss(margin=0.1)
                         model = train_gnn_model(model, train_n, device, loss_fn)
 
                     # Run search evaluation (use VN-augmented graphs if model needs VN)
@@ -2403,6 +2598,10 @@ def run_downstream_nas_experiment(
         n_pool_201 = len(nb201_graphs)
         train_size_201 = 200  # Standard NB-201 training size
 
+        # Auto-K: compute once from graph topology
+        forge_K_201 = auto_K(nb201_graphs)
+        log.info(f"Auto-K (downstream NB-201): {forge_K_201} layers (from graph diameter)")
+
         for model_name in search_models:
             for seed in range(n_seeds):
                 key = f"nb201__{model_name}__seed{seed}"
@@ -2425,13 +2624,38 @@ def run_downstream_nas_experiment(
                     train_n, test_n, mu, sigma = z_normalize_targets(train_g, test_g)
                     input_dim = train_n[0].x.shape[1]
 
-                    model = create_gnn_model(model_name, input_dim=input_dim, device=device,
-                                             has_io_nodes=False)
+                    if model_name in FORGE_MODELS:
+                        model = create_gnn_model(
+                            model_name, input_dim=input_dim, device=device,
+                            has_io_nodes=False, num_layers=forge_K_201, dropout=0.1,
+                        )
+                    else:
+                        model = create_gnn_model(model_name, input_dim=input_dim, device=device,
+                                                 has_io_nodes=False)
                     if hasattr(model, 'set_n_train'):
                         model.set_n_train(train_size_201)
 
-                    loss_fn = HingeRankingLoss(margin=0.1)
-                    model = train_gnn_model(model, train_n, device, loss_fn)
+                    if model_name in ("GATES_OFFICIAL", "TA_GATES_OFFICIAL"):
+                        loss_fn = HingeRankingLoss(margin=0.1)
+                        model = train_gnn_model_gates_official(model, train_n, device, loss_fn)
+                    elif model_name in FORGE_MODELS:
+                        loss_fn = HingeRankingLoss(margin=0.2)
+                        n_params_201 = sum(p.numel() for p in model.parameters())
+                        cfg_201 = auto_training_config(train_size_201, n_params_201)
+                        # Apply auto-dropout to all layers
+                        for m in model.modules():
+                            if isinstance(m, nn.Dropout):
+                                m.p = cfg_201["dropout"]
+                        model = train_gnn_model(
+                            model, train_n, device, loss_fn,
+                            max_epochs=cfg_201["epochs"],
+                            weight_decay=cfg_201["weight_decay"],
+                            batch_size=cfg_201["batch_size"],
+                            warmup_epochs=cfg_201["warmup_epochs"],
+                        )
+                    else:
+                        loss_fn = HingeRankingLoss(margin=0.1)
+                        model = train_gnn_model(model, train_n, device, loss_fn)
 
                     # Run search (use VN-augmented graphs if model needs VN)
                     eval_graphs = add_virtual_node(nb201_graphs) if needs_vn else nb201_graphs
@@ -2506,12 +2730,21 @@ def generate_all_publications(
     transnas_results = load_results(os.path.join(output_dir, "results_transnas.json"))
     downstream_nas_results = load_results(os.path.join(output_dir, "results_downstream_nas.json"))
 
-    # --- Statistical tests ---
+    # --- Statistical tests (all benchmarks) ---
     stat_tests = {}
     if nb101_results:
         stat_tests["nb101"] = _compute_stat_tests_nb101(nb101_results, log)
+    if nb201_results:
+        stat_tests["nb201"] = _compute_stat_tests_nb101(nb201_results, log)  # same logic, different data
+        log.info("  NB-201 Wilcoxon tests computed.")
+    if nb301_results:
+        stat_tests["nb301"] = _compute_stat_tests_nb101(nb301_results, log)
+        log.info("  NB-301 Wilcoxon tests computed.")
+    if transnas_results:
+        stat_tests["transnas"] = _compute_stat_tests_nb101(transnas_results, log)
+        log.info("  TransNAS Wilcoxon tests computed.")
     save_results(stat_tests, os.path.join(output_dir, "statistical_tests.json"))
-    log.info("Statistical tests saved.")
+    log.info("Statistical tests saved (all benchmarks).")
 
     # --- Tables ---
     if nb101_results:
@@ -2531,6 +2764,7 @@ def generate_all_publications(
     if nb101_results:
         _generate_fig_sample_efficiency(nb101_results, figures_dir, log)
         _generate_fig_scatter(nb101_results, figures_dir, log)
+        _generate_fig_precision_at_k(nb101_results, figures_dir, log)
     if ablation_results:
         _generate_fig_ablation(ablation_results, figures_dir, log)
         _generate_fig_less_is_more(ablation_results, figures_dir, log)
@@ -2777,7 +3011,7 @@ def _generate_table_features(
     lines = []
     lines.append(r"\begin{table}[t]")
     lines.append(r"\centering")
-    n_seeds = max(len(v) for v in kt_data.values() for v in v.values()) if kt_data else 50
+    n_seeds = max(len(v) for v in kt_data.values() for v in v.values()) if kt_data else DEFAULT_SEEDS
     lines.append(r"\caption{Multi-metric comparison at $N$=" + str(s) +
                  r" (mean $\pm$ std, " + str(n_seeds) + r" seeds).}")
     lines.append(r"\label{tab:features}")
@@ -2820,6 +3054,7 @@ def _generate_table_ablation(results: Dict, tables_dir: str, log: logging.Logger
         "no_vn_gate": r"$-$ VN Auto-Gate",
         "no_pair": r"$-$ Pair Gate (scalar only)",
         "no_adapt": r"$-$ Adaptive Shrinkage (FOI)",
+        "no_beta": r"$-$ Width Shrinkage ($\beta$)",
         "no_bidir": r"$-$ Bidirectional",
         "no_net2net": r"$-$ Zero Init",
         "mse_loss": r"$-$ Hinge (use MSE)",
@@ -2830,7 +3065,7 @@ def _generate_table_ablation(results: Dict, tables_dir: str, log: logging.Logger
     }
     variant_order = [
         "forge_full",  # Full FORGE = flagship (first row, bold)
-        "no_bwd_flow", "no_vn_gate", "no_pair", "no_adapt",
+        "no_bwd_flow", "no_vn_gate", "no_pair", "no_adapt", "no_beta",
         "no_bidir", "no_net2net", "mse_loss", "full_features",
         "tagates_baseline", "gates_baseline", "gin_baseline",
     ]
@@ -2859,8 +3094,11 @@ def _generate_table_ablation(results: Dict, tables_dir: str, log: logging.Logger
     lines = []
     lines.append(r"\begin{table}[t]")
     lines.append(r"\centering")
+    # Determine actual seed count from data
+    seed_counts = [len(grouped.get(v, {}).get("kendall_tau", [])) for v in variant_order]
+    actual_seeds = max(seed_counts) if seed_counts else DEFAULT_SEEDS
     lines.append(r"\caption{Ablation study on NAS-Bench-101 (0.5\% training data, "
-                 r"$N$=" + f"{abl_train_size:,}".replace(",", "{,}") + r", 50 seeds). "
+                 r"$N$=" + f"{abl_train_size:,}".replace(",", "{,}") + r", " + str(actual_seeds) + r" seeds). "
                  r"All ablation variants remove one component from FORGE.}")
     lines.append(r"\label{tab:ablation}")
     lines.append(r"\small")
@@ -3208,6 +3446,7 @@ def _generate_fig_ablation(results: Dict, figures_dir: str, log: logging.Logger)
         "no_vn_gate": "-VN Auto-Gate",
         "no_pair": "-Pair Gate (scalar)",
         "no_adapt": "-Adaptive (FOI)",
+        "no_beta": "-Width Shrinkage (β)",
         "no_bidir": "-Bidir",
         "no_net2net": "-Zero Init",
         "mse_loss": "-Hinge (MSE)",
@@ -3217,7 +3456,7 @@ def _generate_fig_ablation(results: Dict, figures_dir: str, log: logging.Logger)
         "gin_baseline": "GIN",
     }
     variant_order = [
-        "forge_full", "no_bwd_flow", "no_vn_gate", "no_pair", "no_adapt",
+        "forge_full", "no_bwd_flow", "no_vn_gate", "no_pair", "no_adapt", "no_beta",
         "no_bidir", "no_net2net", "mse_loss", "full_features",
         "tagates_baseline", "gates_baseline", "gin_baseline",
     ]
@@ -3284,8 +3523,8 @@ def _generate_fig_less_is_more(results: Dict, figures_dir: str, log: logging.Log
         return
 
     styles = {
-        "op_only": {"color": "steelblue", "marker": "o", "label": "Op-only (5d)"},
-        "full_features": {"color": "coral", "marker": "s", "label": "Full features (11d)"},
+        "op_only": {"color": "#0072B2", "marker": "o", "label": "Op-only (5d)"},  # colorblind-safe
+        "full_features": {"color": "#E69F00", "marker": "s", "label": "Full features (11d)"},
     }
 
     fig, ax = plt.subplots(figsize=(6, 4))
@@ -3345,10 +3584,11 @@ def _generate_fig_nb201(results: Dict, figures_dir: str, log: logging.Logger) ->
         log.warning("  No NB201 data. Skipping figure.")
         return
 
-    model_order = ["AFOI_VN", "AFOI", "FOI", "GATES", "GIN", "RF"]
+    model_order = ["AFOI_BF", "AFOI", "TA_GATES_OFFICIAL", "GATES_OFFICIAL", "GIN", "RF"]
     display = {
-        "AFOI_VN": "FORGE+VN (ours)", "AFOI": "FORGE (ours)", "FOI": "FOI-Predictor",
-        "GATES": "GATES", "GIN": "GIN", "RF": "RF",
+        "AFOI_BF": "FORGE (ours)", "AFOI": "FORGE (no bwd)",
+        "TA_GATES_OFFICIAL": "TA-GATES", "GATES_OFFICIAL": "GATES",
+        "GIN": "GIN", "RF": "RF",
     }
 
     fig, axes = plt.subplots(1, 3, figsize=(12, 4), sharey=True)
@@ -3412,7 +3652,7 @@ def _generate_fig_ensemble(results: Dict, figures_dir: str, log: logging.Logger)
         log.warning("  No ensemble KT data. Skipping figure.")
         return
 
-    colors = {"FORGE_VN": "steelblue", "GATES": "coral"}
+    colors = {"FORGE_VN": "#0072B2", "GATES": "#E69F00"}  # colorblind-safe (Wong 2011)
     markers = {"FORGE_VN": "o", "GATES": "s"}
     display = {"FORGE_VN": "FORGE+VN (ours)", "GATES": "GATES"}
 
@@ -3457,7 +3697,7 @@ def _generate_fig_c_sensitivity(results: Dict, figures_dir: str, log: logging.Lo
         variant = v.get('variant', '')
         if not variant.startswith('conceptor_C'):
             continue
-        c_val = v.get('conceptor_C', 10.0)
+        c_val = v.get('conceptor_C', 0.1)
         size = v['train_size']
         kt = v['metrics'].get('kendall_tau')
         if kt is not None:
@@ -3514,7 +3754,7 @@ def _generate_fig_diagnostics(results: Dict, figures_dir: str, log: logging.Logg
 
     sizes = sorted(size_data.keys())
     mean_alphas = [np.mean(size_data[s]["alphas"]) for s in sizes]
-    mean_active = [np.mean(size_data[s]["active"]) / 128 * 100 for s in sizes]  # percentage (hidden_dim=128)
+    mean_active = [np.mean(size_data[s]["active"]) / 64 * 100 for s in sizes]  # percentage (hidden_dim=64)
 
     fig, ax1 = plt.subplots(figsize=(7, 5))
     ax2 = ax1.twinx()
@@ -3607,6 +3847,92 @@ def _generate_fig_downstream_nas(results: Dict, figures_dir: str, log: logging.L
     fig.tight_layout()
     _save_figure(fig, os.path.join(figures_dir, "fig_downstream_nas"))
     log.info(f"  Saved fig_downstream_nas.pdf and .png")
+
+
+def _generate_fig_precision_at_k(
+    results: Dict, figures_dir: str, log: logging.Logger,
+) -> None:
+    """Generate P@top-K figure: precision at top-1% and top-5% across training sizes.
+
+    Shows how well each predictor identifies the truly best architectures --
+    the practical metric for predictor-guided NAS.
+    """
+    log.info("Generating fig_precision_at_k ...")
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    p1_data = _collect_metric_by_model_size(results, "top1pct_precision")
+    p5_data = _collect_metric_by_model_size(results, "top5pct_precision")
+
+    if not p1_data and not p5_data:
+        log.warning("  No precision@K data available. Skipping figure.")
+        return
+
+    models_order = [
+        "AFOI_BF", "TA_GATES_OFFICIAL", "GATES_OFFICIAL", "GIN", "RF",
+    ]
+    display = {
+        "AFOI_BF": "FORGE (ours)",
+        "TA_GATES_OFFICIAL": "TA-GATES",
+        "GATES_OFFICIAL": "GATES",
+        "GIN": "GIN",
+        "RF": "Random Forest",
+    }
+    # Colorblind-safe palette (Wong 2011, Nature Methods)
+    colors = {
+        "AFOI_BF": "#0072B2",       # blue
+        "TA_GATES_OFFICIAL": "#E69F00",  # orange
+        "GATES_OFFICIAL": "#009E73",     # green
+        "GIN": "#CC79A7",               # pink
+        "RF": "#999999",                 # grey
+    }
+    markers = {
+        "AFOI_BF": "o",
+        "TA_GATES_OFFICIAL": "s",
+        "GATES_OFFICIAL": "^",
+        "GIN": "D",
+        "RF": "v",
+    }
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5), sharey=False)
+
+    for ax, (metric_data, metric_label) in zip(axes, [
+        (p1_data, "P@top-1%"),
+        (p5_data, "P@top-5%"),
+    ]):
+        if not metric_data:
+            ax.text(0.5, 0.5, "No data", ha="center", va="center",
+                    transform=ax.transAxes, fontsize=12)
+            ax.set_title(metric_label)
+            continue
+
+        for model in models_order:
+            size_dict = metric_data.get(model, {})
+            if not size_dict:
+                continue
+            sizes = sorted(size_dict.keys())
+            means = [np.mean(size_dict[s]) for s in sizes]
+            stds = [np.std(size_dict[s], ddof=1) if len(size_dict[s]) > 1 else 0
+                    for s in sizes]
+            ax.errorbar(
+                sizes, means, yerr=stds,
+                marker=markers.get(model, "o"), capsize=4,
+                color=colors.get(model, "gray"),
+                linewidth=2, markersize=7,
+                label=display.get(model, model),
+            )
+
+        ax.set_xlabel("Training set size $N$")
+        ax.set_ylabel(metric_label)
+        ax.set_title(f"NAS-Bench-101: {metric_label}")
+        ax.set_xscale("log")
+        ax.legend(fontsize=8)
+
+    fig.tight_layout()
+    _save_figure(fig, os.path.join(figures_dir, "fig_precision_at_k"))
+    log.info(f"  Saved fig_precision_at_k.pdf and .png")
 
 
 # ===================================================================

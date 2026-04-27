@@ -1,0 +1,65 @@
+[
+  {
+    "bench": "NB101",
+    "N": 211,
+    "forge": 0.61,
+    "gates": 0.5663,
+    "tagates": 0.56
+  },
+  {
+    "bench": "NB101",
+    "N": 423,
+    "forge": 0.6482,
+    "gates": 0.6056,
+    "tagates": 0.6019
+  },
+  {
+    "bench": "NB101",
+    "N": 1059,
+    "forge": 0.6892,
+    "gates": 0.6328,
+    "tagates": 0.6451
+  },
+  {
+    "bench": "NB101",
+    "N": 2118,
+    "forge": 0.7047,
+    "gates": 0.6792,
+    "tagates": 0.6754
+  },
+  {
+    "bench": "NB101",
+    "N": 4236,
+    "forge": 0.7083,
+    "gates": 0.7053,
+    "tagates": 0.6964
+  },
+  {
+    "bench": "NB201",
+    "N": 50,
+    "forge": 0.5471,
+    "gates": 0.3446,
+    "tagates": 0.3901
+  },
+  {
+    "bench": "NB201",
+    "N": 100,
+    "forge": 0.5708,
+    "gates": 0.4778,
+    "tagates": 0.4757
+  },
+  {
+    "bench": "NB201",
+    "N": 200,
+    "forge": 0.6392,
+    "gates": 0.5429,
+    "tagates": 0.5804
+  },
+  {
+    "bench": "NB201",
+    "N": 500,
+    "forge": 0.6629,
+    "gates": 0.614,
+    "tagates": 0.6348
+  }
+]

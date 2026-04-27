@@ -162,10 +162,171 @@ def auto_training_config(
     ratio = n_params / max(n_train, 1)
     wd = min(1e-3, max(1e-5, base_weight_decay * ratio / 1000.0))
 
+    # --- Dropout: coordinate with weight decay and β ---
+    has_beta = True  # FORGE always has hierarchical β
+    dp = auto_dropout(wd, has_beta=has_beta)
+
     return {
         "epochs": epochs,
         "warmup_epochs": warmup_epochs,
         "batch_size": batch_size,
         "weight_decay": wd,
         "lr": base_lr,
+        "dropout": dp,
     }
+
+
+def auto_h(n_train: int, C_width: float = 1.0, base_h: int = 64,
+           epsilon: float = 0.001) -> int:
+    """
+    Auto-compute hidden dimension ceiling from shrinkage saturation analysis.
+
+    Derived from the hierarchical Wiener shrinkage formula:
+
+        β_j = var_j / (var_j + C_width · log(h) / N)
+
+    The shrinkage pressure λ_w = C_width · log(h) / N becomes negligible
+    when N exceeds a threshold, causing β → 1 for all neurons (no pruning).
+    At that point, h is a binding ceiling and should increase.
+
+    The saturation threshold is:
+        N_threshold = log(base_h) / epsilon
+
+    For N > N_threshold, h scales as:
+        h = base_h · sqrt(N / N_threshold)
+
+    This keeps λ_w ≈ epsilon (meaningful β pressure) at any N.
+
+    No hardcoded thresholds — everything derives from C_width and base_h.
+
+    Args:
+        n_train: Number of training samples.
+        C_width: Fixed width shrinkage constant (default 1.0).
+        base_h: Base hidden dimension (default 64, optimal for small-medium N).
+        epsilon: Shrinkage pressure floor (default 0.001).
+
+    Returns:
+        Hidden dimension, rounded to a standard size.
+
+    Examples:
+        N=200  → h=64  (below threshold, β operates healthily)
+        N=4000 → h=64  (at threshold)
+        N=8000 → h=96  (β saturated at h=64, scale up)
+        N=16000→ h=128 (further scaling)
+    """
+    import math
+
+    # Saturation threshold: derived from when λ_w = Cw·log(h)/N < epsilon
+    N_threshold = math.log(max(base_h, 2)) / epsilon
+
+    if n_train <= N_threshold:
+        return base_h
+
+    # Scale h so β maintains meaningful pressure at larger N
+    h_raw = base_h * math.sqrt(n_train / N_threshold)
+
+    # Round to nearest standard size (powers-of-2-ish for GPU efficiency)
+    sizes = [32, 48, 64, 96, 128, 192, 256, 384]
+    h = min(sizes, key=lambda s: abs(s - h_raw))
+
+    return h
+
+
+def auto_K(graphs, min_K: int = 3, max_K: int = 7) -> int:
+    """
+    Auto-compute optimal number of GNN layers from graph topology.
+
+    The number of message-passing rounds should match the graph diameter
+    so that information can propagate between any two nodes. We use:
+
+        K = clamp(ceil(mean_diameter) + 1, min_K, max_K)
+
+    The +1 accounts for the readout needing one extra aggregation beyond
+    the diameter for full receptive field coverage.
+
+    Benchmark calibration:
+        NB-101: diameter 3.0±0.5 → K=4-5 (variable DAGs, 4-7 nodes)
+        NB-201: diameter 1.0±0.0 → K=3   (fixed 4-node fully-connected)
+        NB-301: diameter ~3-4    → K=4-5  (DARTS cells, 7-10 nodes)
+        TransNAS: diameter ~1    → K=3    (fixed topology like NB-201)
+
+    Args:
+        graphs: List of PyG Data objects (samples a subset for efficiency).
+        min_K: Minimum layers (default 3 — enough for any connected graph).
+        max_K: Maximum layers (default 7 — diminishing returns beyond this).
+
+    Returns:
+        Optimal number of GNN layers.
+    """
+    import math
+    import numpy as np
+
+    try:
+        from torch_geometric.utils import to_networkx
+        import networkx as nx
+    except ImportError:
+        return 5  # safe default
+
+    # Sample up to 200 graphs for efficiency
+    sample_size = min(200, len(graphs))
+    rng = np.random.RandomState(0)
+    sample_idx = rng.choice(len(graphs), sample_size, replace=False)
+
+    diameters = []
+    for i in sample_idx:
+        g = graphs[i]
+        G = to_networkx(g, to_undirected=True)
+        if nx.is_connected(G):
+            diameters.append(nx.diameter(G))
+
+    if not diameters:
+        return 5  # safe default
+
+    mean_diam = np.mean(diameters)
+    K = int(math.ceil(mean_diam)) + 1
+    K = max(min_K, min(max_K, K))
+
+    return K
+
+
+def auto_dropout(
+    weight_decay: float,
+    has_beta: bool = True,
+    base_dropout: float = 0.15,
+) -> float:
+    """
+    Auto-compute dropout rate, coordinating with weight decay and β.
+
+    Dropout and weight decay both regularize — using both at full strength
+    causes over-regularization. Additionally, when hierarchical β is active,
+    it already suppresses low-variance neurons, making heavy dropout redundant.
+
+    Formula:
+        dropout = base_dropout * wd_factor * beta_factor
+
+    where:
+        wd_factor = 1 / (1 + wd / 1e-4)    — backs off as wd increases
+        beta_factor = 0.5 if β active, 1.0 otherwise
+
+    Calibration:
+        wd=0, no β:      dropout = 0.15  (full regularization from dropout)
+        wd=1e-4, no β:   dropout = 0.075 (split regularization budget)
+        wd=1e-4, with β: dropout = 0.038 (β handles most suppression)
+        wd=1e-3, with β: dropout = 0.007 (heavy wd + β → minimal dropout)
+
+    Args:
+        weight_decay: Weight decay value from auto_training_config.
+        has_beta: Whether hierarchical β (neuron shrinkage) is active.
+        base_dropout: Maximum dropout when no other regularization is active.
+
+    Returns:
+        Dropout rate in [0.0, base_dropout].
+    """
+    # Weight decay factor: more wd → less dropout
+    wd_factor = 1.0 / (1.0 + weight_decay / 1e-4)
+
+    # β factor: if β is active, it handles neuron suppression
+    beta_factor = 0.5 if has_beta else 1.0
+
+    dropout = base_dropout * wd_factor * beta_factor
+    return round(max(0.0, min(base_dropout, dropout)), 4)

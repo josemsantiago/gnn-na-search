@@ -19,14 +19,10 @@ Architecture (from official source):
            h' = sigmoid(W_gate @ op_emb[v]) * agg + support
     3. Mean pooling -> MLP head [128 -> 200 -> 1]
 
-Known deviations from official (documented in paper Appendix A):
-    (1) DenseGraphFlow layers omit per-layer output bias (~512 params, <0.5% total)
-    (2) Mean pooling over ALL nodes; official excludes input node
-    (3) input_op_emb is trainable; official freezes at zero (requires_grad=False)
-
-These deviations apply identically to all GATES variants (unified and official
-protocol) in our experiments. Our GATES achieves tau=0.674 at N=4236, consistent
-with independent reimplementations (Akhauri 2024: 0.632; Lu 2023: 0.666-0.691).
+All three previously documented deviations have been corrected:
+    (1) DenseGraphFlow layers now include per-layer output bias (matching official)
+    (2) Mean pooling excludes input node for NB-101 (matching official)
+    (3) input_op_emb is frozen at zero via register_buffer (matching official)
 
 For non-NB-101 benchmarks (NB-201, TransNAS, NB-301) where there are no
 distinguished input/output nodes, we use a unified op embedding table for
@@ -65,8 +61,20 @@ class GATESLayer(nn.Module):
                  plus_I: bool = False):
         super().__init__()
         self.plus_I = plus_I
-        self.weight = nn.Linear(in_dim, out_dim, bias=False)
+        self.weight = nn.Linear(in_dim, out_dim, bias=True)
         self.op_attention = nn.Linear(op_embed_dim, out_dim)
+        # Match official aw_nas DenseGraphFlow init: uniform(-1/sqrt(out), 1/sqrt(out))
+        self._reset_parameters_official()
+
+    def _reset_parameters_official(self):
+        """Official aw_nas weight initialization for DenseGraphFlow."""
+        import math
+        for module in [self.weight, self.op_attention]:
+            out_features = module.weight.shape[0]
+            stdv = 1.0 / math.sqrt(out_features)
+            module.weight.data.uniform_(-stdv, stdv)
+            if module.bias is not None:
+                module.bias.data.uniform_(-stdv, stdv)
 
     def forward(self, x, edge_index, op_emb):
         src, dst = edge_index
@@ -142,9 +150,8 @@ class GATESPredictor(nn.Module):
             self.x_hidden = nn.Linear(node_embed_dim, hid_dim)
 
             # Op gating embeddings (SEPARATE from node init)
-            # NOTE: Official GATES freezes input_op_emb at zero (requires_grad=False).
-            # Ours is trainable. Documented as deviation (3) in paper Appendix A.
-            self.input_op_emb = nn.Parameter(torch.zeros(1, op_embed_dim))
+            # Official GATES freezes input_op_emb at zero (requires_grad=False).
+            self.register_buffer('input_op_emb', torch.zeros(1, op_embed_dim))
             self.op_emb = nn.Embedding(num_real_ops, op_embed_dim)
             self.output_op_emb = nn.Embedding(1, op_embed_dim)
             if has_vn:
@@ -175,6 +182,20 @@ class GATESPredictor(nn.Module):
             nn.Dropout(dropout),
             nn.Linear(200, 1),
         )
+
+        # Apply official aw_nas init to MLP head and embedding layers
+        self._reset_parameters_official()
+
+    def _reset_parameters_official(self):
+        """Official aw_nas weight initialization: uniform(-1/sqrt(out), 1/sqrt(out))."""
+        import math
+        for module in self.modules():
+            if isinstance(module, nn.Linear):
+                out_features = module.weight.shape[0]
+                stdv = 1.0 / math.sqrt(out_features)
+                module.weight.data.uniform_(-stdv, stdv)
+                if module.bias is not None:
+                    module.bias.data.uniform_(-stdv, stdv)
 
     def _forward_nb101(self, x: torch.Tensor, edge_index: torch.Tensor,
                        batch: torch.Tensor) -> torch.Tensor:
@@ -245,9 +266,16 @@ class GATESPredictor(nn.Module):
             if i < self.num_layers - 1:
                 h = F.relu(h)
 
-        # NOTE: Official GATES excludes input node from pooling (h[:, 1:, :]).
-        # We pool over ALL nodes for consistency with FORGE. Documented in paper Appendix A.
-        graph_repr = global_mean_pool(h, batch)
+        if self.has_io_nodes:
+            # Official GATES excludes input node from pooling.
+            # Mask out input nodes (op_idx == 0) before pooling.
+            op_idx = data.x[:, :self.input_dim].argmax(dim=1)
+            mask = (op_idx != 0)  # exclude input nodes
+            h_masked = h[mask]
+            batch_masked = batch[mask]
+            graph_repr = global_mean_pool(h_masked, batch_masked)
+        else:
+            graph_repr = global_mean_pool(h, batch)
         return self.mlp(graph_repr)
 
     # Compatibility methods for our training infrastructure

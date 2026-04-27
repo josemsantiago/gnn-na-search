@@ -1,0 +1,378 @@
+{
+  "conceptor__size211__seed0": {
+    "train_size": 211,
+    "fraction": 0.0005,
+    "seed": 0,
+    "kendall_tau": 0.6003129556768618,
+    "mean_conceptor": 0.9993633985519409,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size211__seed1": {
+    "train_size": 211,
+    "fraction": 0.0005,
+    "seed": 1,
+    "kendall_tau": 0.5905636643299319,
+    "mean_conceptor": 0.9992367148399353,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size211__seed2": {
+    "train_size": 211,
+    "fraction": 0.0005,
+    "seed": 2,
+    "kendall_tau": 0.6162839667310229,
+    "mean_conceptor": 0.9986389398574829,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size211__seed3": {
+    "train_size": 211,
+    "fraction": 0.0005,
+    "seed": 3,
+    "kendall_tau": 0.5805738255911488,
+    "mean_conceptor": 0.9980034410953522,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size211__seed4": {
+    "train_size": 211,
+    "fraction": 0.0005,
+    "seed": 4,
+    "kendall_tau": 0.6109060415971476,
+    "mean_conceptor": 0.9993889272212982,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size211__seed5": {
+    "train_size": 211,
+    "fraction": 0.0005,
+    "seed": 5,
+    "kendall_tau": 0.6119329839487209,
+    "mean_conceptor": 0.9984255790710449,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size211__seed6": {
+    "train_size": 211,
+    "fraction": 0.0005,
+    "seed": 6,
+    "kendall_tau": 0.6121320502242694,
+    "mean_conceptor": 0.9991853535175323,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size211__seed7": {
+    "train_size": 211,
+    "fraction": 0.0005,
+    "seed": 7,
+    "kendall_tau": 0.5902823513848107,
+    "mean_conceptor": 0.9980827629566192,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size211__seed8": {
+    "train_size": 211,
+    "fraction": 0.0005,
+    "seed": 8,
+    "kendall_tau": 0.5991740040593861,
+    "mean_conceptor": 0.9992506444454193,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size211__seed9": {
+    "train_size": 211,
+    "fraction": 0.0005,
+    "seed": 9,
+    "kendall_tau": 0.5872873055460647,
+    "mean_conceptor": 0.9991085052490234,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size423__seed0": {
+    "train_size": 423,
+    "fraction": 0.001,
+    "seed": 0,
+    "kendall_tau": 0.6420622847142379,
+    "mean_conceptor": 0.9998899459838867,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size423__seed1": {
+    "train_size": 423,
+    "fraction": 0.001,
+    "seed": 1,
+    "kendall_tau": 0.6272601079300149,
+    "mean_conceptor": 0.9998408496379853,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size423__seed2": {
+    "train_size": 423,
+    "fraction": 0.001,
+    "seed": 2,
+    "kendall_tau": 0.6499610619309034,
+    "mean_conceptor": 0.9997830390930176,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size423__seed3": {
+    "train_size": 423,
+    "fraction": 0.001,
+    "seed": 3,
+    "kendall_tau": 0.6403026842987002,
+    "mean_conceptor": 0.9996921479701996,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size423__seed4": {
+    "train_size": 423,
+    "fraction": 0.001,
+    "seed": 4,
+    "kendall_tau": 0.6490669183617224,
+    "mean_conceptor": 0.9998944103717804,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size423__seed5": {
+    "train_size": 423,
+    "fraction": 0.001,
+    "seed": 5,
+    "kendall_tau": 0.6510603622855294,
+    "mean_conceptor": 0.9997537195682525,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size423__seed6": {
+    "train_size": 423,
+    "fraction": 0.001,
+    "seed": 6,
+    "kendall_tau": 0.6460934496718782,
+    "mean_conceptor": 0.9998701214790344,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size423__seed7": {
+    "train_size": 423,
+    "fraction": 0.001,
+    "seed": 7,
+    "kendall_tau": 0.6451673575634295,
+    "mean_conceptor": 0.9998103320598603,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size423__seed8": {
+    "train_size": 423,
+    "fraction": 0.001,
+    "seed": 8,
+    "kendall_tau": 0.65065804893839,
+    "mean_conceptor": 0.9998783886432647,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size423__seed9": {
+    "train_size": 423,
+    "fraction": 0.001,
+    "seed": 9,
+    "kendall_tau": 0.6494792783362896,
+    "mean_conceptor": 0.9998722612857819,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size2118__seed0": {
+    "train_size": 2118,
+    "fraction": 0.005,
+    "seed": 0,
+    "kendall_tau": 0.7058702050829302,
+    "mean_conceptor": 0.999999213218689,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size2118__seed1": {
+    "train_size": 2118,
+    "fraction": 0.005,
+    "seed": 1,
+    "kendall_tau": 0.7068182038340114,
+    "mean_conceptor": 0.9999989986419677,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size2118__seed2": {
+    "train_size": 2118,
+    "fraction": 0.005,
+    "seed": 2,
+    "kendall_tau": 0.706226587186149,
+    "mean_conceptor": 0.9999981582164764,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size2118__seed3": {
+    "train_size": 2118,
+    "fraction": 0.005,
+    "seed": 3,
+    "kendall_tau": 0.703626391043398,
+    "mean_conceptor": 0.9999984860420227,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size2118__seed4": {
+    "train_size": 2118,
+    "fraction": 0.005,
+    "seed": 4,
+    "kendall_tau": 0.7069664199024247,
+    "mean_conceptor": 0.999998927116394,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size2118__seed5": {
+    "train_size": 2118,
+    "fraction": 0.005,
+    "seed": 5,
+    "kendall_tau": 0.7022349149296307,
+    "mean_conceptor": 0.9999985039234162,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size2118__seed6": {
+    "train_size": 2118,
+    "fraction": 0.005,
+    "seed": 6,
+    "kendall_tau": 0.7047824366526276,
+    "mean_conceptor": 0.9999991059303284,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size2118__seed7": {
+    "train_size": 2118,
+    "fraction": 0.005,
+    "seed": 7,
+    "kendall_tau": 0.7047945499038557,
+    "mean_conceptor": 0.9999990105628968,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size2118__seed8": {
+    "train_size": 2118,
+    "fraction": 0.005,
+    "seed": 8,
+    "kendall_tau": 0.7095559681481769,
+    "mean_conceptor": 0.9999987721443176,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size2118__seed9": {
+    "train_size": 2118,
+    "fraction": 0.005,
+    "seed": 9,
+    "kendall_tau": 0.7041937803857347,
+    "mean_conceptor": 0.9999989926815033,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size4236__seed0": {
+    "train_size": 4236,
+    "fraction": 0.01,
+    "seed": 0,
+    "kendall_tau": 0.7105595484789581,
+    "mean_conceptor": 0.9999998509883881,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size4236__seed1": {
+    "train_size": 4236,
+    "fraction": 0.01,
+    "seed": 1,
+    "kendall_tau": 0.7129226825497603,
+    "mean_conceptor": 0.9999998092651368,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size4236__seed2": {
+    "train_size": 4236,
+    "fraction": 0.01,
+    "seed": 2,
+    "kendall_tau": 0.7131312970098198,
+    "mean_conceptor": 0.999999725818634,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size4236__seed3": {
+    "train_size": 4236,
+    "fraction": 0.01,
+    "seed": 3,
+    "kendall_tau": 0.7093448043226159,
+    "mean_conceptor": 0.9999996602535248,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size4236__seed4": {
+    "train_size": 4236,
+    "fraction": 0.01,
+    "seed": 4,
+    "kendall_tau": 0.7092707362450197,
+    "mean_conceptor": 0.9999998092651368,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size4236__seed5": {
+    "train_size": 4236,
+    "fraction": 0.01,
+    "seed": 5,
+    "kendall_tau": 0.7130399088231566,
+    "mean_conceptor": 0.9999997735023498,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size4236__seed6": {
+    "train_size": 4236,
+    "fraction": 0.01,
+    "seed": 6,
+    "kendall_tau": 0.7065698826580606,
+    "mean_conceptor": 0.9999998331069946,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size4236__seed7": {
+    "train_size": 4236,
+    "fraction": 0.01,
+    "seed": 7,
+    "kendall_tau": 0.7095937831821,
+    "mean_conceptor": 0.9999997556209564,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size4236__seed8": {
+    "train_size": 4236,
+    "fraction": 0.01,
+    "seed": 8,
+    "kendall_tau": 0.7089424838535449,
+    "mean_conceptor": 0.9999998569488525,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "conceptor__size4236__seed9": {
+    "train_size": 4236,
+    "fraction": 0.01,
+    "seed": 9,
+    "kendall_tau": 0.7128932435351937,
+    "mean_conceptor": 0.9999998092651368,
+    "active_dims": 64.0,
+    "total_dims": 64
+  },
+  "variance_decomposition": {
+    "n_groups": 1912,
+    "n_architectures": 46426,
+    "ss_total": 138.69777631420345,
+    "ss_within_ops": 86.98025533017089,
+    "ss_between_topology": 51.71752098403235,
+    "df_between": 1911,
+    "df_within": 44514,
+    "ms_between": 0.027063066972282758,
+    "ms_within": 0.0019539977384681424,
+    "f_statistic": 13.850101481437303,
+    "p_value": 0.0,
+    "eta_squared_topology": 0.3728792368442332,
+    "operation_variance_ratio": 0.6271207631557668,
+    "sanity_check_ss": 2.2737367544323206e-13
+  }
+}

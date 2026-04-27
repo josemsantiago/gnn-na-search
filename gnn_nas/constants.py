@@ -420,7 +420,7 @@ class ErrorMessages:
 # Version Information
 # =============================================================================
 
-VERSION: str = "0.3.0"
+VERSION: str = "2.1.0"
 AUTHOR: str = "Anonymous"
 LICENSE: str = "MIT"
 

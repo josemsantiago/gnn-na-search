@@ -1,0 +1,28 @@
+\begin{table}[t]
+\centering
+\caption{Ablation study on NAS-Bench-101 (0.5\% training data, $N$=2{,}118, 30 seeds). All ablation variants remove one component from FORGE.}
+\label{tab:ablation}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Variant & KT $\uparrow$ & Spearman $\uparrow$ & RMSE $\downarrow$ & P@1\% $\uparrow$ \\
+\midrule
+\textbf{FORGE} & 0.7025 $\pm$ 0.0024 & 0.8840 $\pm$ 0.0018 & 0.0386 $\pm$ 0.0006 & 0.3006 $\pm$ 0.0269 \\
+\midrule
+$-$ Backward Flow & 0.7035 $\pm$ 0.0027 & 0.8848 $\pm$ 0.0020 & 0.0392 $\pm$ 0.0005 & 0.2984 $\pm$ 0.0267 \\
+$-$ VN Auto-Gate & 0.7041 $\pm$ 0.0026 & 0.8851 $\pm$ 0.0020 & 0.0388 $\pm$ 0.0006 & 0.2976 $\pm$ 0.0266 \\
+$-$ Pair Gate (scalar only) & 0.7065 $\pm$ 0.0024 & 0.8870 $\pm$ 0.0018 & 0.0392 $\pm$ 0.0005 & 0.3086 $\pm$ 0.0232 \\
+$-$ Adaptive Shrinkage (FOI) & 0.7005 $\pm$ 0.0025 & 0.8822 $\pm$ 0.0019 & 0.0381 $\pm$ 0.0006 & 0.2882 $\pm$ 0.0268 \\
+$-$ Width Shrinkage ($\beta$) & 0.7026 $\pm$ 0.0026 & 0.8840 $\pm$ 0.0020 & 0.0387 $\pm$ 0.0005 & 0.2952 $\pm$ 0.0267 \\
+$-$ Bidirectional & 0.7037 $\pm$ 0.0023 & 0.8851 $\pm$ 0.0018 & 0.0405 $\pm$ 0.0005 & 0.2979 $\pm$ 0.0240 \\
+$-$ Zero Init & 0.7016 $\pm$ 0.0022 & 0.8833 $\pm$ 0.0017 & 0.0386 $\pm$ 0.0005 & 0.2932 $\pm$ 0.0236 \\
+$-$ Hinge (use MSE) & 0.6943 $\pm$ 0.0033 & 0.8766 $\pm$ 0.0027 & 0.0306 $\pm$ 0.0008 & 0.3028 $\pm$ 0.0308 \\
+\midrule
+$-$ Op-Only (use 11d) & 0.7042 $\pm$ 0.0028 & 0.8851 $\pm$ 0.0021 & 0.0390 $\pm$ 0.0006 & 0.2993 $\pm$ 0.0239 \\
+TA-GATES & 0.6690 $\pm$ 0.0092 & 0.8577 $\pm$ 0.0078 & 0.0555 $\pm$ 0.0024 & 0.2999 $\pm$ 0.0201 \\
+GATES & 0.6768 $\pm$ 0.0076 & 0.8644 $\pm$ 0.0062 & 0.0549 $\pm$ 0.0066 & 0.2973 $\pm$ 0.0147 \\
+GIN (no gating) & 0.6559 $\pm$ 0.0049 & 0.8455 $\pm$ 0.0044 & 0.0495 $\pm$ 0.0003 & 0.2974 $\pm$ 0.0180 \\
+\bottomrule
+\end{tabular}
+\end{table}

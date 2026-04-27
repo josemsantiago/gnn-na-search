@@ -65,13 +65,13 @@ class AFOIPredictor(nn.Module):
     def __init__(
         self,
         input_dim: int = 5,
-        hidden_dim: int = 96,
-        op_embed_dim: int = 32,
+        hidden_dim: int = 64,
+        op_embed_dim: int = 24,
         num_layers: int = 5,
         num_ops: int = 5,
         dropout: float = 0.1,
         gate_mode: GateMode = GateMode.CONCEPTOR,
-        conceptor_C: float = 10.0,
+        conceptor_C: float = 0.1,
         use_backward_flow: bool = False,
         use_vn_auto_gate: bool = False,
     ):

@@ -56,6 +56,10 @@ outputs/
 # WandB
 wandb/
 
+# Environment variables / secrets
+.env
+.env.*
+
 # OS
 .DS_Store
 Thumbs.db
@@ -90,3 +94,6 @@ docs/
 
 # Paper (submitted separately via OpenReview, not part of code submission)
 paper/
+future_directions/
+forge_zcp_exploration/
+paper/archive_old_draft/

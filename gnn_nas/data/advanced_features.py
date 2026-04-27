@@ -1358,7 +1358,7 @@ class BiologicalFeatureExtractor:
         Extract all biologically-inspired features.
 
         Returns:
-            Feature vector of shape [35]:
+            Feature vector of shape [42]:
             - Effective resistance: 4 features
             - Bow-tie decomposition: 6 features
             - Rich-club coefficients: 5 features
